@@ -768,7 +768,10 @@
 .wsl-sync p { margin: 12px 0 5px; font-size: 12px; }
 .wsl-sync code { display: block; overflow-wrap: anywhere; font-size: 11px; }
 .wsl-provider-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 11px; }
-.wsl-provider-toggle .provider-injection-switch { position: relative; inset: auto; flex: none; }
+:is(.wsl-provider-toggle, .wsl-provider-list) .provider-injection-switch { position: relative; inset: auto; flex: none; }
+.wsl-provider-list { margin: 10px 0 0; padding: 0 14px; list-style: none; border: 1px solid var(--border); border-radius: 9px; }
+.wsl-provider-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
+.wsl-provider-list li + li { border-top: 1px solid var(--border); }
 @media (max-width: 620px) { .client-default-model { grid-template-columns: 1fr; gap: 7px; } }
 .client-injection h3 { display: flex; align-items: baseline; gap: 13px; margin: 0; font-size: 16px; }
 .agy-addon-status { white-space: nowrap; font-size: 12px; color: var(--muted); }

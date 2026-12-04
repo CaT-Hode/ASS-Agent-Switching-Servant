@@ -5,28 +5,31 @@ const { endpoint, codexProviderId } = require("./models.cjs");
 const { sseMessages } = require("./adapters.cjs");
 const { write: writeResponse } = require("./stream-write.cjs");
 const { readJSON } = require("./request-body.cjs");
-const { messagesTransport, providerSessionHeaders } = require("./provider-transport.cjs");
+const { messagesTransport, protocolEndpoint, providerSessionHeaders } = require("./provider-transport.cjs");
 const { messagesRequest, messagesEvents, messagesJSON, normalizeMessages } = require("./messages-adapter.cjs");
 const { claudeModels, resolveClaudeModel } = require("./claude-models.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
 const { classifyFailure, requestFailure, responseFailure } = require('./diagnostic-failure.cjs');
 const { upstreamRequestId } = require('./http-passthrough.cjs');
+const { freehandModels } = require('./freehand.cjs');
+const { chatUpstreamRequest, chatCompletionEvents, chatCompletionJSON } = require('./agy-chat-adapter.cjs');
 function authorized(value, token) {
   const a = Buffer.from(value || ""),
     b = Buffer.from(token || "");
   return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-function harnessRoute(url, body, state) {
+function harnessRoute(url, body, state, freehand = false) {
   // Claude's base URL is process-wide. Namespaced model IDs allow /model to
   // select any injected Messages model without changing the logged-in account.
-  if (/^\/models\/v1\/messages(?:\/count_tokens)?(?:\?[^#]*)?$/.test(url)) {
-    body.model = resolveClaudeModel(state.providers, body.model);
+  const claudePicker = /^\/models\/v1\/messages(?:\/count_tokens)?(?:\?[^#]*)?$/.test(url);
+  if (claudePicker || freehand) {
+    if (claudePicker) body.model = resolveClaudeModel(state.providers, body.model);
     const split = typeof body.model === "string" ? body.model.indexOf("::") : -1;
     if (split < 1) throw Object.assign(new Error("请选择完整的供应商::模型 ID"), { status: 400 });
     const provider = state.providers.find(p => p.enabled && codexProviderId(p.id) === body.model.slice(0, split));
     if (!provider) throw Object.assign(new Error("请选择 ASS 注入的模型 ID"), { status: 404 });
     body.model = body.model.slice(split + 2);
-    url = url.replace("/models/", "/harness/" + provider.id + "/");
+    url = "/harness/" + provider.id + (claudePicker ? url.slice("/models".length) : url);
   }
   const match =
     /^\/harness\/([\w-]+)\/v1\/(responses(?:\/compact)?|messages(?:\/count_tokens)?|chat\/completions)(?:\?[^#]*)?$/.exec(
@@ -51,7 +54,8 @@ function harnessRoute(url, body, state) {
     : match[2] === "chat/completions"
       ? "openai-chat"
       : "openai-responses";
-  if (protocol !== m.wireApi && protocol !== "anthropic")
+  const chatAdapted = freehand && protocol === 'openai-chat' && m.wireApi !== protocol;
+  if (protocol !== m.wireApi && protocol !== "anthropic" && !chatAdapted)
     throw Object.assign(
       new Error("客户端协议与所选模型不一致，请重新选择兼容模型"),
       { status: 400 },
@@ -68,9 +72,11 @@ function harnessRoute(url, body, state) {
   return {
     p,
     m,
-    protocol: transport?.protocol || protocol,
+    protocol: transport?.protocol || m.wireApi,
     adapted: transport?.adapted || false,
-    url: transport ? transport.url + suffix : endpoint(p.baseUrl, protocol, suffix),
+    chatAdapted,
+    url: transport ? transport.url + suffix : chatAdapted
+      ? protocolEndpoint(p, m.wireApi) : endpoint(p.baseUrl, protocol, suffix),
     stream: body.stream === true && !suffix,
   };
 }
@@ -96,6 +102,15 @@ async function forwardHarness(router, req, res) {
         new Error("客户端路由凭据已失效，请从 ASS 重新启动客户端"),
         { status: 401 },
       );
+    if (client === 'freehand' && req.method === 'GET' && /^\/v1\/models(?:\?[^#]*)?$/.test(req.url)) {
+      const data = freehandModels(state.providers).map(({ id, provider, model }) => ({
+        id, object: 'model', owned_by: provider.name, context_window: model.contextWindow,
+        max_output_tokens: model.maxOutputTokens,
+      }));
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ object: 'list', data }));
+      return;
+    }
     if (req.method === "GET" && /^\/models\/v1\/models(?:\?[^#]*)?$/.test(req.url)) {
       const data = claudeModels(state.providers).map(m => ({
         id: m.discoveryId, type: "model", display_name: m.label, description: m.description, created_at: "2026-01-01T00:00:00Z",
@@ -108,7 +123,7 @@ async function forwardHarness(router, req, res) {
     if (req.method !== "POST")
       throw Object.assign(new Error("仅支持 POST"), { status: 405 });
     const body = await readJSON(req);
-    route = harnessRoute(req.url, body, state);
+    route = harnessRoute(req.url, body, state, client === 'freehand');
     const { p, m, protocol } = route;
     secrets.push(p.apiKey);
     const pending = router.requests.get(req);
@@ -120,7 +135,7 @@ async function forwardHarness(router, req, res) {
       ...p.extraHeaders,
       ...providerSessionHeaders(p, req.headers),
       "content-type": "application/json",
-      accept: route.stream || route.adapted ? "text/event-stream" : "application/json",
+      accept: route.stream || route.adapted || route.chatAdapted ? "text/event-stream" : "application/json",
     };
     if (protocol === "anthropic") {
       headers["x-api-key"] = p.apiKey;
@@ -135,7 +150,16 @@ async function forwardHarness(router, req, res) {
     res.on("close", () => {
       if (!res.writableFinished) controller.abort();
     });
-    const upstreamBody = JSON.stringify(route.adapted ? messagesRequest(body, m, protocol) : protocol === "anthropic" ? normalizeMessages(body) : body);
+    const upstreamBody = JSON.stringify(
+      route.chatAdapted ? chatUpstreamRequest(body, m, protocol)
+        : route.adapted
+        ? messagesRequest(body, m, protocol)
+        : protocol === "anthropic"
+          ? normalizeMessages(body)
+          : protocol === "openai-chat" && route.stream && body.stream_options?.include_usage === undefined
+            ? { ...body, stream_options: { ...(body.stream_options || {}), include_usage: true } }
+            : body,
+    );
     failureLayer = 'network';
     const upstreamResponse = await router.fetch(
       route.url,
@@ -163,8 +187,19 @@ async function forwardHarness(router, req, res) {
         { status: response.status },
       );
     }
-    if (route.adapted || route.stream) failureLayer = 'stream';
-    if (route.adapted) {
+    if (route.adapted || route.chatAdapted || route.stream) failureLayer = 'stream';
+    if (route.chatAdapted) {
+      const events = chatCompletionEvents(response.body, protocol, m.model, controller.signal);
+      if (route.stream) {
+        res.writeHead(response.status, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.flushHeaders();
+        for await (const event of events) await write("data: " + JSON.stringify(event) + "\n\n");
+        await write("data: [DONE]\n\n");
+      } else {
+        res.writeHead(response.status, { "content-type": "application/json" });
+        await write(JSON.stringify(await chatCompletionJSON(events)));
+      }
+    } else if (route.adapted) {
       const events = messagesEvents(response.body, protocol, m.model, body.stop_sequences);
       if (route.stream) {
         res.writeHead(response.status, { "content-type": "text/event-stream", "cache-control": "no-cache" });

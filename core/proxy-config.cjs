@@ -1,8 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { atomic } = require("./config.cjs");
-const { hash } = require("./injection-files.cjs");
-const { makeCatalog, codexModelId, compatibleCatalogModel } = require("./models.cjs");
+const { hash, hashFile } = require("./injection-files.cjs");
+const { makeCatalog, codexModelId, compatibleCatalogModel, normalizeEffort } = require("./models.cjs");
 const { modelRef } = require("./client-policy.cjs");
 const { safePath } = require("./native-fields.cjs");
 const { randomUUID } = require("node:crypto");
@@ -163,35 +163,29 @@ class ProxyConfig {
     if (accountless && catalog) catalog.models = catalog.models.filter((m) => m.slug.includes("::"));
     const available = providers.flatMap((p) => p.models.filter((m) => m.enabled !== false).map((m) => ({ provider: p, model: m })));
     const official = id === 'codex' ? officialDefaultModels(this.manager, accountless) : [];
-    // Hidden native rows (reserve / internal review) stay selectable only when
-    // the user explicitly chose them; an automatic default never picks one.
-    const visibleOfficial = () => {
-      const native = id === 'codex' ? (this.store.officialModels || []) : [];
-      return official.filter(row => {
-        const entry = native.find(m => m.slug === row.model);
-        return !entry || entry.visibility !== 'hide';
-      });
-    };
     let requested = null;
     if (injection.defaultModel) {
       try {
         const [providerId, model] = JSON.parse(injection.defaultModel);
-        requested = providerId === 'official' && !accountless
-          ? official.filter(m => m.model === model).map(m => ({ official: true, model: m }))[0]
+        const native = providerId === 'official' ? official.find(m => m.model === model) : null;
+        requested = native ? { official: true, model: native }
           : available.find((row) => row.provider.id === providerId && row.model.model === model);
-        if (providerId === 'official' && !accountless && !requested) {
-          // Codex retires official model ids independently of ASS. Move the
-          // default to the highest-priority visible official model instead of
-          // failing the whole refresh until the user re-picks manually.
-          const pick = visibleOfficial()[0] || official[0];
-          if (pick) requested = { official: true, model: pick };
-        }
       } catch { /* A malformed stored reference falls back like a retired one. */ }
     }
-    const fallback = id === "codex" ? available.find((row) => row.model.model === "gpt-6-sol") : null;
-    const selected = requested || fallback || available[0];
+    // Preserve a native explicit selection from before attachment. The live
+    // managed model may be a previous automatic choice written by ASS.
+    const native = id === 'codex' && !accountless && !requested ? this.config.nativeModelSelection() : null;
+    const nativeOfficial = native?.model && official.find(m => m.model === native.model);
+    const nativeChoice = nativeOfficial ? { official: true, model: nativeOfficial }
+      : native?.model && available.find(({ provider, model }) => codexModelId(provider.id, model.model) === native.model);
+    // Codex marks the first visible model in ascending catalog priority as the
+    // default. Keep internal/hidden models out of ASS's automatic choices.
+    const recommended = official.find(m => m.visibility === 'list');
+    const selected = requested || nativeChoice || (recommended ? { official: true, model: recommended } : available[0]);
     if (id === "codex" && !selected && providers.length) throw Error("没有已纳入的 Codex 模型");
-    const effort = selected?.model.model === "gpt-6-sol" ? "xhigh" : selected?.model.defaultEffort;
+    const nativeEffort = nativeChoice && normalizeEffort(native.model_reasoning_effort);
+    const effort = selected?.model.efforts?.includes(nativeEffort) ? nativeEffort
+      : id !== 'codex' && selected?.model.model === 'gpt-6-sol' ? 'xhigh' : selected?.model.defaultEffort;
     const defaultModel = id === "codex" && selected
       ? { model: selected.official ? selected.model.model : codexModelId(selected.provider.id, selected.model.model), effort }
       : (accountless || id === 'claude') && selected
@@ -282,9 +276,13 @@ class ProxyConfig {
       runtimeStatus: enabled ? (id === "codex" ? "reload-required" : this.clients[id]?.nativeClaude ? "terminal-ready" : "new-window-only") : "inactive" };
   }
   fingerprint(ids, enabled, accountless) {
-    return hash(JSON.stringify([read(this.file)?.toString("base64"), ids.filter((id) => this.supports(id)).map((id) =>
-      [id, enabled ? this.desired(id, accountless) : null, id === "codex" ? [read(this.config.catalog)?.toString("base64"), read(this.config.record)?.toString("base64"), hash(read(this.config.auth))]
-        : [claudeNative.fingerprint(this.manager, this.clients.claude?.nativeClaude), this.desktop?.fingerprint()]])]));
+    const clients = ids.filter((id) => this.supports(id)).map((id) => {
+      const files = id === "codex"
+        ? [hashFile(this.config.catalog), hashFile(this.config.record), hashFile(this.config.auth)]
+        : [claudeNative.fingerprint(this.manager, this.clients.claude?.nativeClaude), this.desktop?.fingerprint()];
+      return [id, enabled ? this.desired(id, accountless) : null, files];
+    });
+    return hash(JSON.stringify([hashFile(this.file), clients]));
   }
   preflight(ids, enabled, accountless) {
     if (!enabled) {

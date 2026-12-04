@@ -2,7 +2,14 @@ const { read, safePath } = require('./native-fields.cjs');
 const { nativeCredential } = require('./codex-official-auth.cjs');
 
 function document(text) {
-  const value = JSON.parse((text ?? '{}').replace(/^\uFEFF/, ''));
+  const json = (text ?? '').trim();
+  if (!json) return {};
+  let value;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw Error('Codex 登录记录无法识别，未覆盖');
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Codex 登录记录无法识别，未覆盖');
   return value;
 }

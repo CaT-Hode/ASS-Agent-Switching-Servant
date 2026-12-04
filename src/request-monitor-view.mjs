@@ -10,6 +10,7 @@ export const requestStatus = row => row.inProgress ? 'running' : isNativeObserva
 export const fmt = (value, digits = 0) => known(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—';
 export const seconds = value => known(value) ? (value / 1000).toFixed(2) + ' s' : '—';
 export const aggregateTps = stats => stats.visibleMs > 0 ? stats.visibleTokens * 1000 / stats.visibleMs : null;
+export const aggregateEndToEndTps = stats => stats.endToEndMs > 0 ? stats.endToEndOutput * 1000 / stats.endToEndMs : null;
 export const currentTps = stats => stats.running ? stats.liveTpsSamples ? stats.liveTps : null : aggregateTps(stats);
 export const cacheRate = stats => stats.cacheSamples && stats.cachedInput > 0 ? stats.cacheReadForRate / stats.cachedInput * 100 : null;
 export const meanTtft = stats => stats.ttftSamples ? stats.ttftTotal / stats.ttftSamples : null;

@@ -28,6 +28,7 @@ import { ActionMenu } from "./menus.jsx";
 import { AccountProfile, AccountPlan } from "./account-profile.jsx";
 import { ConnectionStatus, ConnectionPill, ConnectionService, ClientActivity } from "./connections.jsx";
 import { ClientInjection } from "./client-injection.jsx";
+import { WslSyncControl } from "./wsl-sync.jsx";
 import { AntigravityPanel } from "./antigravity-panel.jsx";
 import { ClientProcessChoice } from "./client-process-choice.jsx";
 import { CodexDesktopLaunch } from "./codex-desktop-launch.jsx";
@@ -291,6 +292,38 @@ function AccountCard({
   );
 }
 
+function WslClientPanel({ client, state, act, busy, panelRef }) {
+  const sync = state.wslSync?.clients[client.id];
+  const disabled = !!busy || state.connections.busy || state.wslSync?.busy || !sync?.enabled;
+  const suppliers = new Map();
+  for (const model of client.injection?.models || []) {
+    if (!model.issue) suppliers.set(model.providerId, model.providerName);
+  }
+
+  return <section ref={panelRef} className="client-panel" aria-label={client.name + " WSL 接入"}>
+    <header className="client-heading">
+      <div className="client-heading-title"><h2>{client.name}</h2><ClientActivity {...{ client, state }} /></div>
+    </header>
+    <WslSyncControl {...{ client, state, act, busy }} />
+    <section aria-label={client.name + " 供应商接入"}>
+      <h3>供应商接入</h3>
+      {suppliers.size > 0 ? <ul className="wsl-provider-list">
+        {[...suppliers].map(([providerId, providerName]) => {
+          const enabled = !sync?.excludedProviders?.includes(providerId);
+          return <li key={providerId}>
+            <span>{providerName}</span>
+            <button type="button" role="switch" className="provider-injection-switch"
+              aria-label={providerName + " WSL 同步"} aria-checked={enabled} disabled={disabled}
+              onClick={() => act("wsl-configure", () => api.call("wsl-configure", client.id, { providerId, enabled: !enabled }))}>
+              <i aria-hidden="true" />
+            </button>
+          </li>;
+        })}
+      </ul> : <p className="injection-empty">暂无可同步的供应商。</p>}
+    </section>
+  </section>;
+}
+
 export function Clients({
   state,
   act,
@@ -463,6 +496,8 @@ export function Clients({
             )}
             {...{ state, act, busy }}
           />
+        ) : client.wslOnly ? (
+          <WslClientPanel {...{ client, state, act, busy, panelRef }} />
         ) : (
           <section
             ref={panelRef}

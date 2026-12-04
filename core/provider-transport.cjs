@@ -4,6 +4,10 @@ function messagesTransport(provider, model) {
   if (url.protocol === "https:" && url.hostname === "api.deepseek.com" &&
       !url.port && ["", "/v1", "/beta"].includes(url.pathname.replace(/\/$/, "")))
     return { protocol: "anthropic", url: "https://api.deepseek.com/anthropic/v1/messages", adapted: false };
+  // MIFY exposes Messages on a separate base path from its OpenAI-compatible API.
+  if (model.wireApi === "anthropic" && ["https://api.llm.mioffice.cn", "https://model.mify.ai.srv"].includes(url.origin) &&
+      ["", "/v1"].includes(url.pathname.replace(/\/$/, "")))
+    return { protocol: "anthropic", url: url.origin + "/anthropic/v1/messages", adapted: false };
   return { protocol: model.wireApi, url: endpoint(provider.baseUrl, model.wireApi), adapted: model.wireApi !== "anthropic" };
 }
 function protocolEndpoint(provider, protocol, suffix = "") {

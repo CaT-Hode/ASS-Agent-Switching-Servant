@@ -8,7 +8,8 @@ export const isNativeObservation = row => row.protocol === 'antigravity-native' 
 export function emptyStats() {
   return { calls: 0, completed: 0, observed: 0, running: 0, liveTps: 0, liveTpsSamples: 0, liveEstimated: false, passed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usageSamples: 0,
     inputSamples: 0, outputSamples: 0, cacheReadSamples: 0, cacheWriteSamples: 0,
-    cacheSamples: 0, cachedInput: 0, cacheReadForRate: 0, tpsSamples: 0, visibleTokens: 0, visibleMs: 0, tpsEstimated: false, ttftSamples: 0, ttftTotal: 0 };
+    cacheSamples: 0, cachedInput: 0, cacheReadForRate: 0, tpsSamples: 0, visibleTokens: 0, visibleMs: 0, tpsEstimated: false,
+    endToEndSamples: 0, endToEndOutput: 0, endToEndMs: 0, ttftSamples: 0, ttftTotal: 0 };
 }
 export function addRequestStats(stats, row) {
   if (row.stats) {
@@ -42,6 +43,9 @@ export function addRequestStats(stats, row) {
   if (!observed && requestOK(row) && row.visibleMs >= MIN_STABLE_TPS_MS && visibleTps(row.visibleTokens, row.visibleMs) !== null) {
     stats.tpsSamples++; stats.visibleTokens += row.visibleTokens; stats.visibleMs += row.visibleMs;
     stats.tpsEstimated ||= row.tpsEstimated === true;
+  }
+  if (requestOK(row) && known(row.ms) && row.ms >= MIN_STABLE_TPS_MS && known(usage?.outputTokens) && usage.outputTokens > 0 && known(row.endToEndTps)) {
+    stats.endToEndSamples++; stats.endToEndOutput += usage.outputTokens; stats.endToEndMs += row.ms;
   }
   if (!observed && known(row.ttftMs)) { stats.ttftSamples++; stats.ttftTotal += row.ttftMs; }
 }

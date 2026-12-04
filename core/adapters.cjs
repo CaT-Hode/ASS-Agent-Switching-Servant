@@ -119,18 +119,27 @@ function inputMessages(body, kind) {
     ],
   };
 }
-function portableRequest(body) {
+const isNativeSearch = tool => ['web_search', 'web_search_preview'].includes(tool?.type);
+function portableRequest(body, rejectedTypes) {
   // Responses search executes on its server, so it cannot become a client
   // function. Optional declarations may be omitted only with an explicit
   // capability notice; a forced search remains an error.
-  const isSearch = tool => ['web_search', 'web_search_preview'].includes(tool?.type);
-  const omittedTools = [...new Set((body.tools || []).filter(isSearch).map(tool => tool.type))];
+  const omit = rejectedTypes ? tool => rejectedTypes.has(tool?.type) : isNativeSearch;
+  const omittedTools = [...new Set((body.tools || []).filter(omit).map(tool => tool.type))];
   if (!omittedTools.length) return { body, omittedTools };
-  const tools = body.tools.filter(tool => !isSearch(tool));
-  if (isSearch(body.tool_choice) || body.tool_choice === 'required' && !tools.length)
+  const tools = body.tools.filter(tool => !omit(tool));
+  let choice = body.tool_choice;
+  const allowed = choice?.type === 'allowed_tools' && Array.isArray(choice.tools)
+    ? choice.tools.filter(tool => !omit(tool)) : null;
+  const reduced = allowed && allowed.length !== choice.tools.length;
+  if (omit(choice) || choice === 'required' && !tools.length || reduced && choice.mode === 'required' && !allowed.length)
     throw Object.assign(Error('该接入不支持原生网页搜索；请使用支持搜索的 Responses 接入，或取消强制搜索'), { status: 400 });
+  if (reduced) choice = allowed.length ? { ...choice, tools: allowed } : 'none';
+  const available = choice !== 'none' && tools.some(tool => isNativeSearch(tool) &&
+    (!allowed || allowed.some(item => item.type === tool.type)));
   const notice = 'Native web search is unavailable on this connection. Continue with the available tools. If the task requires web research, explain this limitation; do not claim to have searched the web.';
-  return { body: { ...body, tools, instructions: [body.instructions, notice].filter(Boolean).join('\n\n') }, omittedTools };
+  const instructions = available ? {} : { instructions: [body.instructions, notice].filter(Boolean).join('\n\n') };
+  return { body: { ...body, tools, ...instructions, ...(reduced ? { tool_choice: choice } : {}) }, omittedTools };
 }
 function convertRequest(body, model, protocol) {
   body = portableRequest(body).body;
@@ -452,4 +461,4 @@ async function* nativeResponsesEvents(stream, signal) {
   }
   if (!ended) throw Error('上游流提前断开，未收到结束事件');
 }
-module.exports = { convertRequest, translateStream, sseMessages, anthropicLimited, nativeResponsesEvents, portableRequest };
+module.exports = { convertRequest, translateStream, sseMessages, anthropicLimited, nativeResponsesEvents, portableRequest, isNativeSearch };

@@ -24,16 +24,18 @@ function publicRecord(record) {
   }
   if (record.observation === 'antigravity-transcript' || record.observation === 'antigravity-hook')
     result.observation = record.observation;
-  if (record.timingSource === 'hook' && result.observation === 'antigravity-hook') result.timingSource = 'hook';
   const native = isNativeObservation(result);
+  if (native && (record.timingSource === 'hook' || record.timingSource === 'transcript'))
+    result.timingSource = record.timingSource;
   if (native) {
     // Old transcript rows copied HTTP success and supplied a task duration
-    // without a matched start event. Their token counts remain usable.
+    // without a matched timing source. Their token counts remain usable.
     result.observation ??= 'antigravity-transcript';
     result.httpStatus = result.httpOk = result.status = result.ttftMs = result.generationMs = null;
-    if (result.timingSource !== 'hook') {
+    if (!result.timingSource || !(Number.isFinite(result.ms) && result.ms > 0)) {
       result.ms = null;
       delete result.startedAt;
+      delete result.timingSource;
     }
   }
   if (record.usage && typeof record.usage === 'object') result.usage = Object.fromEntries(
@@ -46,7 +48,7 @@ function publicRecord(record) {
   // Older logs did not separate visible timing from reasoning. Keep that speed
   // unknown, rather than reuse a whole-request or mixed reasoning interval.
   result.tps = visibleTps(result.visibleTokens, result.visibleMs);
-  result.endToEndTps = native ? null : requestTps(result.usage?.outputTokens, result.ms);
+  result.endToEndTps = native && !result.timingSource ? null : requestTps(result.usage?.outputTokens, result.ms);
   return result;
 }
 class RequestHistory {

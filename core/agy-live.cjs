@@ -9,15 +9,32 @@ const { findExecutable } = require("./client-launcher.cjs");
 const { sanitizeHookPayload } = require("./agy-hook-relay.cjs");
 
 const HOOK_KEY = "ass-monitor";
+const HOOK_LAUNCHER_FILE = "ass-monitor-hook.cmd";
 const MAX_SEEN = 4000;
 const ACTIVE_TTL_MS = 5 * 60 * 1000;
+const COMPLETED_TIMING_TTL_MS = 5 * 60 * 1000;
+const MAX_TIMINGS_PER_CONV = 40;
+const MIN_LIVE_TRANSCRIPT_MS = 1000;
 
 function hooksFilePath(home = os.homedir()) {
   return path.join(home, ".gemini", "config", "hooks.json");
 }
 
+function hookLauncherPath(home = os.homedir()) {
+  return path.join(home, ".gemini", "config", HOOK_LAUNCHER_FILE);
+}
+
 function runtimeFilePath(dataDir) {
   return path.join(dataDir, "agy-hook-runtime.json");
+}
+
+function writeIfChanged(file, content) {
+  safePath(file);
+  try {
+    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === content) return false;
+  } catch {}
+  atomic(file, content);
+  return true;
 }
 
 function readHooksFile(file) {
@@ -47,63 +64,85 @@ function hookStatus({ home = os.homedir() } = {}) {
   return { installed, enabled, file, error: "" };
 }
 
-function buildHookCommand({ dataDir, relayScript = path.join(__dirname, "agy-hook-relay.cjs"), env = process.env }) {
+function buildHookCommand({
+  home = os.homedir(),
+  dataDir,
+  relayScript = path.join(__dirname, "agy-hook-relay.cjs"),
+  env = process.env,
+  platform = process.platform,
+}) {
   const runtimeFile = runtimeFilePath(dataDir);
   const nodeExe = findExecutable("node", env);
+  let innerCommand;
   if (nodeExe) {
     // Copy relay out of app.asar into dataDir so system node.exe can execute it.
     const stagedRelay = path.join(dataDir, "agy-hook-relay.cjs");
-    safePath(stagedRelay);
-    atomic(stagedRelay, fs.readFileSync(relayScript, "utf8"));
-    return `"${nodeExe}" "${stagedRelay}" "${runtimeFile}"`;
+    writeIfChanged(stagedRelay, fs.readFileSync(relayScript, "utf8"));
+    innerCommand = `"${nodeExe}" "${stagedRelay}" "${runtimeFile}"`;
+  } else {
+    // Fallback: PowerShell one-liner if Node.js is not in PATH (packaged Electron).
+    const psScript = path.join(dataDir, "agy-hook-relay.ps1");
+    const scriptContent = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      `$rtFile = '${runtimeFile.replace(/'/g, "''")}'`,
+      "$ev = ''",
+      "try {",
+      "  $raw = [Console]::In.ReadToEnd() | ConvertFrom-Json",
+      "  $ev = [string]$raw.hookEventName",
+      "  if ((Test-Path $rtFile) -and ($ev -in @('SessionStart','PreInvocation','PreToolUse','PostInvocation','Stop'))) {",
+      "    $rt = Get-Content -Raw -Encoding UTF8 $rtFile | ConvertFrom-Json",
+      "    $body = @{ hookEventName = $ev; conversationId = [string]$raw.conversationId; modelName = [string]$raw.modelName; invocationNum = $raw.invocationNum; initialNumSteps = $raw.initialNumSteps; stepIdx = $raw.stepIdx } | ConvertTo-Json -Compress",
+      "    Invoke-RestMethod -Method Post -Uri ('http://127.0.0.1:' + $rt.port + '/agy-events') -Headers @{ 'x-ass-hook-token' = [string]$rt.token } -ContentType 'application/json' -Body $body -TimeoutSec 1 | Out-Null",
+      "  }",
+      "} catch {}",
+      "if ($ev -eq 'PreToolUse') { [Console]::Write('{\"decision\":\"allow\"}') } else { [Console]::Write('{}') }",
+    ].join("\n");
+    writeIfChanged(psScript, scriptContent);
+    innerCommand = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${psScript}"`;
   }
-  // Fallback: PowerShell one-liner if Node.js is not in PATH (packaged Electron).
-  const psScript = path.join(dataDir, "agy-hook-relay.ps1");
-  const scriptContent = [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    `$rtFile = '${runtimeFile.replace(/'/g, "''")}'`,
-    "try {",
-    "  if (Test-Path $rtFile) {",
-    "    $rt = Get-Content -Raw -Encoding UTF8 $rtFile | ConvertFrom-Json",
-    "    $raw = [Console]::In.ReadToEnd() | ConvertFrom-Json",
-    "    $ev = [string]$raw.hookEventName",
-    "    if ($ev -in @('SessionStart','PreInvocation','PostInvocation','Stop')) {",
-    "      $body = @{ hookEventName = $ev; conversationId = [string]$raw.conversationId; modelName = [string]$raw.modelName; invocationNum = $raw.invocationNum } | ConvertTo-Json -Compress",
-    "      Invoke-RestMethod -Method Post -Uri ('http://127.0.0.1:' + $rt.port + '/agy-events') -Headers @{ 'x-ass-hook-token' = [string]$rt.token } -ContentType 'application/json' -Body $body -TimeoutSec 1 | Out-Null",
-    "    }",
-    "  }",
-    "} catch {}",
-    "[Console]::Write('{}')",
-  ].join("\n");
-  safePath(psScript);
-  atomic(psScript, scriptContent);
-  return `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${psScript}"`;
+  if (platform === "win32") {
+    // Antigravity runs Windows hooks through `cmd /c <command>`, which strips the
+    // outer quotes whenever a command starts and ends with `"` (breaking paths
+    // like `"C:\Program Files\nodejs\node.exe" "..."`). Stage a tiny .cmd wrapper
+    // beside hooks.json so the command string itself needs no quotes.
+    const launcher = hookLauncherPath(home);
+    writeIfChanged(launcher, `@echo off\r\n${innerCommand}\r\n`);
+    return /\s/.test(launcher) ? `.\\${HOOK_LAUNCHER_FILE}` : launcher;
+  }
+  return innerCommand;
 }
 
-function installHook({ home = os.homedir(), dataDir, command, env = process.env }) {
+function installHook({ home = os.homedir(), dataDir, command, env = process.env, platform = process.platform }) {
   const file = hooksFilePath(home);
   const parsed = readHooksFile(file);
   if (parsed.error) throw Error("无法写入 Antigravity hooks.json：" + parsed.error);
-  const cmd = command || buildHookCommand({ dataDir, env });
+  const cmd = command || buildHookCommand({ home, dataDir, env, platform });
   const handler = [{ type: "command", command: cmd, timeout: 2 }];
   const next = {
     ...(parsed.data || {}),
     [HOOK_KEY]: {
       enabled: true,
       PreInvocation: handler,
+      PreToolUse: [{ matcher: "", hooks: handler }],
       PostInvocation: handler,
       Stop: handler,
     },
   };
-  safePath(file);
-  atomic(file, JSON.stringify(next, null, 2) + "\n");
+  writeIfChanged(file, JSON.stringify(next, null, 2) + "\n");
   return hookStatus({ home });
+}
+
+function syncHook({ home = os.homedir(), dataDir, env = process.env, platform = process.platform }) {
+  const status = hookStatus({ home });
+  if (!status.enabled) return status;
+  return installHook({ home, dataDir, env, platform });
 }
 
 function uninstallHook({ home = os.homedir() } = {}) {
   const file = hooksFilePath(home);
   const parsed = readHooksFile(file);
   if (parsed.error) throw Error("无法清理 Antigravity hooks.json：" + parsed.error);
+  try { fs.unlinkSync(hookLauncherPath(home)); } catch {}
   if (!parsed.exists || !Object.hasOwn(parsed.data, HOOK_KEY)) {
     return hookStatus({ home });
   }
@@ -146,8 +185,10 @@ class AgyLiveMonitor {
     this.offsets = new Map();
     this.partials = new Map();
     this.timers = new Map();
+    this.pendingWatchAt = new Map();
     this.seen = new Set();
     this.activeInvocations = new Map();
+    this.completedTimings = new Map();
     this.seq = 0;
     this.running = false;
   }
@@ -207,9 +248,11 @@ class AgyLiveMonitor {
     this.watchers = [];
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.pendingWatchAt.clear();
   }
 
   scheduleRead(file) {
+    if (!this.pendingWatchAt.has(file)) this.pendingWatchAt.set(file, this.now());
     const existing = this.timers.get(file);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
@@ -230,7 +273,63 @@ class AgyLiveMonitor {
     return true;
   }
 
+  recordCompletedTiming(item, endedAt, firstToolStepIdx = null) {
+    if (!item || !Number.isSafeInteger(item.initialNumSteps)) return;
+    const ms = endedAt - item.began;
+    if (!(ms > 0 && ms <= ACTIVE_TTL_MS)) return;
+    const list = this.completedTimings.get(item.conversationId) || [];
+    const cutoff = endedAt - COMPLETED_TIMING_TTL_MS;
+    const pruned = list.filter((entry) => !entry.matched && entry.endedAt >= cutoff);
+    pruned.push({
+      began: item.began,
+      endedAt,
+      initialNumSteps: item.initialNumSteps,
+      firstToolStepIdx: Number.isSafeInteger(firstToolStepIdx) ? firstToolStepIdx : null,
+      matched: false,
+    });
+    if (pruned.length > MAX_TIMINGS_PER_CONV) pruned.splice(0, pruned.length - MAX_TIMINGS_PER_CONV);
+    this.completedTimings.set(item.conversationId, pruned);
+  }
+
+  matchHookTiming(conversationId, step) {
+    if (!Number.isSafeInteger(step?.step_index)) return null;
+    const list = this.completedTimings.get(conversationId);
+    if (!list?.length) return null;
+    const cutoff = this.now() - COMPLETED_TIMING_TTL_MS;
+    const active = list.filter((entry) => !entry.matched && entry.endedAt >= cutoff);
+    if (active.length !== list.length) {
+      if (active.length) this.completedTimings.set(conversationId, active);
+      else this.completedTimings.delete(conversationId);
+    }
+    const createdMs = Date.parse(step.created_at);
+    for (let i = 0; i < active.length; i++) {
+      const entry = active[i];
+      if (entry.matched || step.step_index < entry.initialNumSteps) continue;
+      if (Number.isSafeInteger(entry.firstToolStepIdx)) {
+        if (step.step_index >= entry.firstToolStepIdx) continue;
+      } else {
+        if (step.step_index > entry.initialNumSteps + 4) continue;
+        const later = active.find(
+          (other) => other.began > entry.began && Number.isSafeInteger(other.initialNumSteps),
+        );
+        if (later && step.step_index >= later.initialNumSteps) continue;
+      }
+      if (Number.isFinite(createdMs) && Math.abs(createdMs - entry.began) > 3000) {
+        continue;
+      }
+      entry.matched = true;
+      return {
+        ms: Math.max(1, entry.endedAt - entry.began),
+        startedAt: new Date(entry.began).toISOString(),
+        timingSource: "hook",
+      };
+    }
+    return null;
+  }
+
   readAppended(file) {
+    const watchAt = this.pendingWatchAt.get(file) ?? this.now();
+    this.pendingWatchAt.delete(file);
     let stat;
     try {
       safePath(file);
@@ -271,17 +370,39 @@ class AgyLiveMonitor {
 
     const convDir = path.dirname(path.dirname(path.dirname(file)));
     const conversationId = path.basename(convDir) || "unknown";
-    let emitted = false;
+    const parsedSteps = [];
+    const stepCreatedAt = new Map();
     for (const line of lines) {
-      if (!line.includes('"PLANNER_RESPONSE"')) continue;
+      if (!line.trim()) continue;
       let parsed;
       try { parsed = JSON.parse(line); } catch { continue; }
-      if (this.processTranscriptStep(conversationId, parsed)) emitted = true;
+      parsedSteps.push(parsed);
+      if (Number.isSafeInteger(parsed?.step_index)) {
+        const ts = Date.parse(parsed.created_at);
+        if (Number.isFinite(ts)) stepCreatedAt.set(parsed.step_index, ts);
+      }
+    }
+    let emitted = false;
+    for (let i = 0; i < parsedSteps.length; i++) {
+      const parsed = parsedSteps[i];
+      if (parsed?.type !== "PLANNER_RESPONSE") continue;
+      const nextStepCreatedAt = Number.isSafeInteger(parsed.step_index)
+        ? (stepCreatedAt.get(parsed.step_index + 1) ?? null)
+        : null;
+      const isLastInBatch = i === parsedSteps.length - 1;
+      if (
+        this.processTranscriptStep(conversationId, parsed, {
+          nextStepCreatedAt,
+          observedAt: isLastInBatch ? watchAt : null,
+        })
+      ) {
+        emitted = true;
+      }
     }
     if (emitted) this.onActivity();
   }
 
-  processTranscriptStep(conversationId, step) {
+  processTranscriptStep(conversationId, step, meta = {}) {
     if (step?.type !== "PLANNER_RESPONSE") return false;
     if (!known(step.input_tokens) || !known(step.output_tokens)) return false;
     const cacheRead = num(step.cache_read_tokens);
@@ -292,13 +413,39 @@ class AgyLiveMonitor {
     if (!this.remember(stepKey)) return false;
 
     const totalInput = step.input_tokens + cacheRead;
-    // Hook invocationNum counts model invocations. The transcript's step_index
-    // counts trajectory steps, so neither timing nor identity can be joined here.
+    let timing = this.matchHookTiming(conversationId, step);
+    if (!timing) {
+      const createdMs = Date.parse(step.created_at);
+      if (Number.isFinite(createdMs)) {
+        if (
+          Number.isFinite(meta?.nextStepCreatedAt) &&
+          meta.nextStepCreatedAt > createdMs &&
+          meta.nextStepCreatedAt - createdMs <= ACTIVE_TTL_MS
+        ) {
+          timing = {
+            ms: meta.nextStepCreatedAt - createdMs,
+            startedAt: new Date(createdMs).toISOString(),
+            timingSource: "transcript",
+          };
+        } else if (
+          Number.isFinite(meta?.observedAt) &&
+          meta.observedAt - createdMs >= MIN_LIVE_TRANSCRIPT_MS &&
+          meta.observedAt - createdMs <= ACTIVE_TTL_MS
+        ) {
+          timing = {
+            ms: meta.observedAt - createdMs,
+            startedAt: new Date(createdMs).toISOString(),
+            timingSource: "transcript",
+          };
+        }
+      }
+    }
     this.onRecord({
       time: new Date(this.now()).toISOString(),
       source: "Google 官方",
       model: label(step.model),
-      ms: null,
+      ms: timing ? timing.ms : null,
+      ...(timing ? { startedAt: timing.startedAt, timingSource: timing.timingSource } : {}),
       ok: true,
       taskOk: true,
       requestId: "agy-transcript-" + hash(stepKey),
@@ -338,6 +485,8 @@ class AgyLiveMonitor {
         model: payload.modelName || "Antigravity",
         startedAt: new Date(t).toISOString(),
         began: t,
+        invocationNum: Number.isSafeInteger(payload.invocationNum) ? payload.invocationNum : null,
+        initialNumSteps: Number.isSafeInteger(payload.initialNumSteps) ? payload.initialNumSteps : null,
         inProgress: true,
         phase: "waiting-output",
       });
@@ -345,14 +494,37 @@ class AgyLiveMonitor {
       return true;
     }
 
+    if (payload.hookEventName === "PreToolUse") {
+      // PreToolUse fires right after the model finishes emitting tool calls and
+      // before tool execution begins, giving pure model-only duration.
+      let matched = false;
+      for (const [k, v] of this.activeInvocations) {
+        if (v.conversationId !== convId) continue;
+        this.recordCompletedTiming(v, t, payload.stepIdx);
+        this.activeInvocations.delete(k);
+        matched = true;
+      }
+      if (matched) this.onActivity();
+      return true;
+    }
+
     if (payload.hookEventName === "PostInvocation") {
-      if (this.activeInvocations.delete(key)) this.onActivity();
+      const existing = this.activeInvocations.get(key);
+      if (existing) {
+        this.recordCompletedTiming(existing, t, null);
+        this.activeInvocations.delete(key);
+        this.onActivity();
+      }
       return true;
     }
 
     if (payload.hookEventName === "Stop") {
       for (const [k, v] of this.activeInvocations) {
-        if (v.conversationId === convId) this.activeInvocations.delete(k);
+        if (v.conversationId !== convId) continue;
+        if (payload.terminationReason === "NO_TOOL_CALL") {
+          this.recordCompletedTiming(v, t, null);
+        }
+        this.activeInvocations.delete(k);
       }
       this.onActivity();
       return true;
@@ -397,10 +569,14 @@ class AgyLiveMonitor {
 
 module.exports = {
   HOOK_KEY,
+  HOOK_LAUNCHER_FILE,
   hooksFilePath,
+  hookLauncherPath,
   runtimeFilePath,
   hookStatus,
+  buildHookCommand,
   installHook,
+  syncHook,
   uninstallHook,
   writeHookRuntime,
   clearHookRuntime,

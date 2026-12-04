@@ -15,8 +15,8 @@ Google 的 Antigravity App 是独立桌面应用，Antigravity CLI 的命令是 
 - **三端 Token 用量统计（App / CLI / IDE）**：自动扫描 `~/.gemini/{antigravity,antigravity-cli,antigravity-ide}/brain/*/.system_generated/logs/transcript.jsonl` 中的 `PLANNER_RESPONSE` 记录，按 `(conversationId, step_index)` 去重，纳入“路由总览”与 24 小时热力格。实测 Antigravity 的 `input_tokens` 不含 `cache_read_tokens`，ASS 统一按总输入（含缓存读取）归一化。
 - **三层实时请求监控**：
   - **A. ASS 路由内（注入终端 / MCP `ass_ask_model` / MCP `ass_run_agy_worker`）**：自动接入“请求监控”与桌面悬浮窗，完整呈现进行中状态、TTFT、可见输出 TPS、缓存命中率、供应商与协议。
-  - **B. 只读 Transcript 监听（原生 App / CLI / IDE）**：后台监听新建与追加的 `transcript.jsonl`，每次原生模型调用完成后秒级记录模型与 Token 用量（跳过已由 A 层记录的 `ass-*` 模型以避免重复计数）。原生日志行的 HTTP 状态、耗时、首字延迟和输出速度显示为未知。
-  - **C. 可选全局 Hook（默认关闭）**：用户手动开启后，仅在 `~/.gemini/config/hooks.json` 中写入 `ass-monitor` 条目（保留其他已有 hook），捕获 `PreInvocation` / `PostInvocation` / `Stop` 事件以实时显示原生请求的“进行中”状态和已过时间。Hook 的调用序号与 Transcript 的步骤编号分别计数，完成行单独来自 Transcript。Hook 严格过滤掉 `lastUserInput`、工作区路径与 transcript 内容，超时 2 秒且 fail-open 输出 `{}`；关闭开关即完整撤回。[Antigravity Hook 字段](https://antigravity.google/docs/hooks/#preinvocation)
+  - **B. 只读 Transcript 监听（原生 App / CLI / IDE）**：后台监听新建与追加的 `transcript.jsonl`，每次原生模型调用完成后秒级记录模型与 Token 用量（跳过已由 A 层记录的 `ass-*` 模型以避免重复计数）。当相邻步骤时间戳或实时写入窗口有效时记录步骤观察时长与全程吞吐（标为「全程」，不混入 SSE 可见 TPS）；HTTP 状态与首字延迟保持未知。
+  - **C. 可选全局 Hook（默认关闭）**：用户手动开启后，仅在 `~/.gemini/config/hooks.json` 中写入 `ass-monitor` 条目（保留其他已有 hook；Windows 经同目录无引号 `ass-monitor-hook.cmd` 启动，规避 `cmd /c` 去引号问题），捕获 `PreInvocation` / `PreToolUse` / `PostInvocation` / `Stop` 事件以实时显示原生请求的“进行中”状态，并通过 `initialNumSteps` 与首个 `PreToolUse` 的 `stepIdx`（或无工具时的 `PostInvocation`）精确对齐 `PLANNER_RESPONSE`，剔除工具执行耗时得到毫秒级模型耗时与全程吞吐。Hook 严格过滤掉 `toolCall`、`lastUserInput`、工作区路径与 transcript 内容，超时 2 秒且 fail-open 输出 `{}`；关闭开关即完整撤回。[Antigravity Hook 字段](https://antigravity.google/docs/hooks/#preinvocation)
 - **原生 CLI 模型目录与只读会话列表**：在 Antigravity 客户端面板按需只读查询 `agy --version`、`agy -p /model`、`/effort` 与 `agy models`（0 次模型回合），并只读列出 App / CLI 的 `conversation_summaries.db`，CLI 会话支持一键 `agy --conversation <id>` 续聊。
 
 ## 明确限制与不采用的入口

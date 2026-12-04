@@ -26,6 +26,7 @@ const { HarnessManager } = require("../core/harnesses.cjs");
 const { ClaudeDesktopGateway } = require("../core/claude-desktop-gateway.cjs");
 const { NativeConfig } = require("../core/native-config.cjs");
 const { WslSync, windowsSources } = require('../core/wsl-sync.cjs');
+const { injectionCatalog } = require('../core/client-policy.cjs');
 const { RequestWidget } = require('../core/request-widget.cjs');
 const { ProxyConfig } = require("../core/proxy-config.cjs");
 const {
@@ -76,6 +77,7 @@ const {
   AgyLiveMonitor,
   hookStatus: agyHookStatus,
   installHook: installAgyHook,
+  syncHook: syncAgyHook,
   uninstallHook: uninstallAgyHook,
   writeHookRuntime: writeAgyHookRuntime,
   clearHookRuntime: clearAgyHookRuntime,
@@ -615,6 +617,13 @@ function buildSnapshot() {
     ownsModel: (client, account, model) => nativeConfig.ownsModel(client.id, account, model),
   });
   const now = Date.now();
+  const wsl = wslSync?.public();
+  const freehand = wsl?.clients.freehand;
+  const visibleClients = freehand ? [...clientState.clients, {
+    id: 'freehand', name: 'Freehand', wslOnly: true, detected: !!freehand.binary, accounts: [],
+    injection: { models: freehand.binary || freehand.configured
+      ? injectionCatalog('freehand', harnesses.effectiveProviders('freehand')) : [] },
+  }] : clientState.clients;
   return {
     ...publicState,
     nativeScanError: clients.error,
@@ -622,13 +631,13 @@ function buildSnapshot() {
     modelSources: sources,
     preferences: preferences.state,
     usage: usageHistory?.public(),
-    harnesses: clientState,
+    harnesses: { ...clientState, clients: visibleClients },
     accountDocs: ACCOUNT_DOCS,
     providerInfo: Object.fromEntries(
       store.state.providers.map((p) => [p.id, accountInfo.public(p)]),
     ),
     connections: connections.snapshot(),
-    wslSync: wslSync?.public(),
+    wslSync: wsl,
     requestWidget: requestWidget?.public(),
     widgetQuotaChoices: widgetQuotaWindows.map(choice => ({ id: choice.id, ...currentWidgetQuotaBar(choice, now) })),
     claudeDesktop: (() => { try { return claudeDesktop.status(proxyConfig.clients.claude?.localToken, servicePort); }
@@ -1238,10 +1247,11 @@ else {
         getState: (id) =>
           id === "antigravity"
             ? { ...harnesses.agyRoutingState(router.clientToken), capabilities: agyCapabilities() }
-            : proxyConfig.routingState(id),
+            : id === 'freehand' ? wslSync.freehandRoutingState(harnesses.effectiveProviders('freehand'))
+              : proxyConfig.routingState(id),
         fetchUpstream: upstream,
         log,
-        allowClient: (id) => connections.allow(id),
+        allowClient: (id) => id === 'freehand' ? !!wslSync?.freehandRouteEnabled() : connections.allow(id),
         onActivity: () => { requestActivityPublisher.push(); requestWidget?.notifyActivity(); },
         onAgyEvent: (payload) => agyLive?.handleHookEvent(payload),
         onAgyMcp: (r, q, s) =>
@@ -1282,7 +1292,7 @@ else {
         extraActive: () => probeControllers.size,
         keepRouterAlive: () =>
           !testMode &&
-          (agyGatewayActive ||
+          (wslSync?.freehandRouteEnabled() || agyGatewayActive ||
             preferences.state.antigravityHook ||
             preferences.state.antigravityMcp ||
             agyHookStatus().enabled ||
@@ -1297,7 +1307,9 @@ else {
         }),
       });
       wslSync = new WslSync({ dataDir, crypto: safeStorage, port: servicePort, onChange: push,
-        sources: () => windowsSources({ proxyConfig, nativeConfig, config, connections, router }) });
+        startRouter: () => router.start(servicePort),
+        sources: () => windowsSources({ proxyConfig, nativeConfig, config, connections, router,
+          freehandProviders: wslSync?.enabled('freehand') ? harnesses.effectiveProviders('freehand') : [] }) });
       oauthHistory = new OAuthHistory({
         dataDir, crypto: safeStorage,
         sources: () => harnesses.oauthHistorySources(),
@@ -1370,6 +1382,7 @@ else {
         if (testMode) return;
         if (router.server && (preferences.state.antigravityHook || agyHookStatus().enabled)) {
           try { writeAgyHookRuntime(dataDir, { port: router.port, token: router.clientToken }); } catch {}
+          try { syncAgyHook({ dataDir }); } catch {}
         } else {
           clearAgyHookRuntime(dataDir);
         }
@@ -1385,6 +1398,7 @@ else {
       try {
         if (
           connections.routerEnabled() ||
+          wslSync.freehandRouteEnabled() ||
           (!testMode &&
             (preferences.state.antigravityHook ||
               preferences.state.antigravityMcp ||

@@ -44,6 +44,11 @@ const CLIENTS = {
     usage: "jsonl",
     processTracked: true,
   },
+  freehand: {
+    name: "Freehand",
+    route: "freehand",
+    wsl: true,
+  },
   dsh: {
     name: "DeepSeek Harness",
     route: "dsh",

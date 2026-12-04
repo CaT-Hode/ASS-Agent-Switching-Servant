@@ -133,4 +133,4 @@ async function responseFailure(response, { relay = false, signal } = {}) {
   }
   return classifyFailure(null, { httpStatus: response.status, body, contentType: response.headers.get("content-type") });
 }
-module.exports = { classifyFailure, diagnosticError, requestFailure, responseFailure, failureDetails, savedFailure };
+module.exports = { classifyFailure, diagnosticError, requestFailure, responseFailure, failureDetails, savedFailure, errorSample };

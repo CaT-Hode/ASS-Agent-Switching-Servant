@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { atomic, prepareConfig } = require("./config.cjs");
-const { IDS: LEGACY_IDS, hash } = require("./injection-files.cjs");
+const { IDS: LEGACY_IDS, hash, hashFile } = require("./injection-files.cjs");
 const { previewInjection } = require('./injection-preview.cjs');
 // New native clients do not belong to the legacy proxy-file allowlist.
 const IDS = [...LEGACY_IDS, "kimi", "zcode"];
@@ -172,9 +172,7 @@ class Connections {
         this.injections.fingerprint(ids),
         quit ? null : this.nativeConfig?.fingerprint(ids, enabled),
         this.proxyConfig?.fingerprint(ids, enabled, accountless),
-        ids.includes("codex") && fs.existsSync(this.config.file)
-          ? hash(fs.readFileSync(this.config.file))
-          : null,
+        ids.includes("codex") ? hashFile(this.config.file) : null,
         includeSessions ? this.processes
           .snapshot()
           .sessions.filter((s) => ids.includes(s.harness))

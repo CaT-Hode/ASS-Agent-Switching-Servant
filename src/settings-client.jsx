@@ -33,6 +33,7 @@ export function ClientSettings({ state, act, busy }) {
 function ClientLocations({ client, state, act, busy }) {
   const [candidates, setCandidates] = useState(null);
   const [notice, setNotice] = useState('');
+  if (client.wslOnly) return <WslSyncControl {...{ client, state, act, busy }} />;
   const call = (task, operation, ...args) => act(task, () => window.ass.call(operation, client.id, ...args));
   const detect = () => act('client-detect', async () => {
     const result = await window.ass.call('client-detect', client.id);

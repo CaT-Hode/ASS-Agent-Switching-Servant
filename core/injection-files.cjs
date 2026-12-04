@@ -6,6 +6,14 @@ const { ids: clientIds } = require("./client-registry.cjs");
 const IDS = clientIds("legacyProxy");
 const NAMES = new Set(["config.toml", "catalog.json", "models.json", "settings.yaml", "settings.json"]);
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
+function hashFile(file) {
+  try {
+    return hash(fs.readFileSync(file));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
 class InjectionFiles {
   constructor(dataDir) {
     this.root = path.resolve(dataDir);
@@ -85,10 +93,9 @@ class InjectionFiles {
     return selected.length;
   }
   fingerprint(ids) {
-    return hash(JSON.stringify(this.list(ids).map((e) => {
-      const f = this.target(e.relative, e.harness);
-      return [e.relative, fs.existsSync(f) ? hash(fs.readFileSync(f)) : null];
-    })));
+    return hash(JSON.stringify(this.list(ids).map((e) =>
+      [e.relative, hashFile(this.target(e.relative, e.harness))],
+    )));
   }
 }
-module.exports = { InjectionFiles, IDS, hash };
+module.exports = { InjectionFiles, IDS, hash, hashFile };

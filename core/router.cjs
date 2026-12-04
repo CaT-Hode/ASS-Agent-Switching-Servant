@@ -1,6 +1,6 @@
 const http = require("node:http");
 const { endpoint, normalizeEffort, codexProviderId } = require("./models.cjs");
-const { convertRequest, translateStream, nativeResponsesEvents, portableRequest } = require("./adapters.cjs");
+const { convertRequest, translateStream, nativeResponsesEvents, portableRequest, isNativeSearch } = require("./adapters.cjs");
 const { SseMonitor } = require("./sse-monitor.cjs");
 const { RequestMetrics } = require('./request-metrics.cjs');
 const { readTaskJSON } = require('./task-outcome.cjs');
@@ -18,7 +18,7 @@ const { officialApiService } = require('./client-policy.cjs');
 const { plaintextCollaborationEvent, plaintextCollaborationResponse } = require('./codex-collaboration.cjs');
 const { withOutputLimit } = require('./output-tokens.cjs');
 const { woyaoGemini, mifyTeamGemini } = require('./gemini-compat.cjs');
-const { diagnosticError, requestFailure, responseFailure } = require('./diagnostic-failure.cjs');
+const { diagnosticError, requestFailure, responseFailure, errorSample } = require('./diagnostic-failure.cjs');
 const { CodexCompaction, requested: compactionRequested } = require('./codex-compaction.cjs');
 const { CodexReasoning } = require('./codex-reasoning.cjs');
 const { officialRequestHeaders, upstreamResponseHeaders, upstreamRequestId,
@@ -35,6 +35,28 @@ function accountlessCredentialError(credential) {
   if (/^[a-f0-9]{64}$/i.test(credential))
     return "无账号模式：本机接入凭据已变化，请重新打开 Codex 加载当前配置";
   return "无账号模式已启用，请重新启动客户端加载本机接入凭据";
+}
+function rejectedSearchType(sample, message, tools) {
+  for (const prose of [message, sample]) {
+    const suffix = /^\s*(?:tool(?: type)?\s+)?(['"]?)(web_search(?:_preview)?)\1\s+(?:is\s+)?(?:not supported|unsupported)\b/i.exec(prose);
+    const prefix = /^\s*unsupported tool(?: type)?[:\s]+(['"]?)(web_search(?:_preview)?)\1(?=\s|[.!]?(?:\s|$))/i.exec(prose);
+    const type = (suffix?.[2] || prefix?.[2])?.toLowerCase();
+    if (type && tools.some(tool => tool?.type === type)) return type;
+  }
+  // Validation must target the tool's type field, not one of its options.
+  let value;
+  try { value = JSON.parse(sample); } catch { return; }
+  const param = /^tools\[(\d+)\]\.type$/.exec(value?.error?.param);
+  const unsupported = /^Unsupported value:\s*['"](web_search(?:_preview)?)['"]/i.exec(value?.error?.message);
+  if (param && unsupported && tools[Number(param[1])]?.type === unsupported[1]) return unsupported[1];
+  if (!Array.isArray(value?.detail)) return;
+  for (const error of value.detail) {
+    if (error?.type !== 'literal_error' || !Array.isArray(error.loc)) continue;
+    const [field, index, property] = error.loc.slice(-3);
+    const tool = tools[index];
+    if (field === 'tools' && property === 'type' && Number.isInteger(index) &&
+        isNativeSearch(tool) && error.input === tool.type) return tool.type;
+  }
 }
 function routeFor(body, state, suffix = "") {
   if (typeof body.model !== "string" || !body.model)
@@ -122,6 +144,7 @@ class Router {
     this.onAgyMcp = onAgyMcp;
     this.compaction = new CodexCompaction(compactionCrypto);
     this.reasoning = new CodexReasoning(compactionCrypto);
+    this.searchRejections = new Map();
     this.requests = new Map();
     this.server = null;
     this.controllers = new Set();
@@ -272,7 +295,7 @@ class Router {
       if (req.url !== "/health") {
         if (/^\/(?:clients\/codex|v1)(?:\/|$)/.test(req.url))
           throw Object.assign(Error("旧路由入口已移除，请重新同步 ASS 接入配置"), { status: 404 });
-        const scoped = /^\/clients\/(ASS|claude|opencode|pi|dsh|agy)(\/.*)$/.exec(
+        const scoped = /^\/clients\/(ASS|claude|opencode|pi|dsh|agy|freehand)(\/.*)$/.exec(
           req.url,
         );
         client =
@@ -303,6 +326,10 @@ class Router {
       }
       if (client === "antigravity") {
         await forwardAntigravity(this, req, res);
+        return;
+      }
+      if (client === 'freehand' && /^\/v1\/(?:models|messages|chat\/completions)(?:\?[^#]*)?$/.test(req.url)) {
+        await forwardHarness(this, req, res);
         return;
       }
       if (req.url.startsWith("/harness/") || req.url.startsWith("/models/")) {
@@ -440,24 +467,38 @@ class Router {
         } else headers.authorization = "Bearer " + route.provider.apiKey;
       }
       secrets.push(route.provider?.apiKey, headers.authorization?.replace(/^Bearer\s+/i, ''), headers['x-api-key']);
-      const unavailableSearch = mifyTeamGemini(route.provider, route.model) || woyaoGemini(route.provider, route.model) &&
+      const mifyGemini = mifyTeamGemini(route.provider, route.model);
+      const unavailableSearch = mifyGemini || woyaoGemini(route.provider, route.model) &&
         route.body.tools?.some(tool => ['function', 'custom', 'namespace'].includes(tool.type));
-      const portable = route.protocol === 'openai-responses' && !unavailableSearch
-        ? { body: route.body, omittedTools: [] } : portableRequest(route.body);
+      const foreignCodex = client === 'codex' && !route.official && officialApiService(route.provider) !== 'openai';
+      const tools = route.body.tools;
+      const searchKey = foreignCodex && route.protocol === 'openai-responses' && !match[1] && !compacting &&
+        !unavailableSearch && Array.isArray(tools) && tools.some(isNativeSearch)
+        ? JSON.stringify([route.provider.id, route.url, route.model.model, [...new Set(tools.map(tool => tool?.type))].sort()])
+        : null;
+      const portable = route.protocol !== 'openai-responses' || unavailableSearch
+        ? portableRequest(route.body) : { body: route.body, omittedTools: [] };
       omittedTools = portable.omittedTools;
-      if (omittedTools.length) res.setHeader('x-ass-unavailable-tools', omittedTools.join(', '));
       // This gateway drops array-schema items before reaching Vertex. Keep the
       // native function contract in a JSON string and restore it for Codex.
-      const encodeArrayArguments = mifyTeamGemini(route.provider, route.model) && route.model?.codexToolMode !== 'native';
+      const encodeArrayArguments = mifyGemini && route.model?.codexToolMode !== 'native';
       const nativeToolBridge = route.protocol === 'openai-responses' &&
         (encodeArrayArguments || needsResponsesToolBridge(route.provider, route.body, route.model));
       const bridge = route.protocol !== "openai-responses" || nativeToolBridge ? toolBridge(portable.body, { encodeArrayArguments }) : null;
       const reasoningView = route.protocol === 'openai-responses' && nativeDeepSeek(route.provider) ? this.reasoning.view() : null;
-      const request =
+      const originalRequest =
         route.protocol === "openai-responses"
           ? bridge?.request || portable.body
           : convertRequest(bridge.request, route.model, route.protocol);
-      const foreignCodex = client === 'codex' && !route.official && officialApiService(route.provider) !== 'openai';
+      const learned = searchKey ? this.searchRejections.get(searchKey) : null;
+      const rejectedTypes = searchKey ? new Set(learned?.until > Date.now() ? learned.types : []) : null;
+      let request = originalRequest;
+      if (rejectedTypes?.size) {
+        const fallback = portableRequest(originalRequest, rejectedTypes);
+        request = fallback.body;
+        omittedTools = fallback.omittedTools;
+      }
+      if (omittedTools.length) res.setHeader('x-ass-unavailable-tools', omittedTools.join(', '));
       const outputEvent = foreignCodex ? plaintextCollaborationEvent : undefined;
       this.active++;
       this.controllers.add(controller);
@@ -466,20 +507,48 @@ class Router {
         if (!res.writableFinished) controller.abort();
       });
       failureLayer = 'network';
-      const upstreamResponse = await this.fetch(
+      const send = requestBody => this.fetch(
         route.url,
         {
           method: "POST",
           headers,
-          body: JSON.stringify(request),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
           redirect: "error",
           credentials: "omit",
         },
         route.network,
       );
+      let upstreamResponse = await send(request);
       armTimeout(true);
-      const response = metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true));
+      let upstreamError;
+      // Reissue only an explicit tool-type rejection received before generation.
+      // Keep the original diagnostic when the error has a different cause.
+      while (searchKey && [400, 422].includes(upstreamResponse.status) && request.tools.some(isNativeSearch)) {
+        httpStatus = upstreamResponse.status;
+        failureLayer = 'upstream';
+        upstreamId = upstreamRequestId(upstreamResponse.headers, secrets);
+        const sample = await errorSample(upstreamResponse, controller.signal);
+        controller.signal.throwIfAborted();
+        upstreamError = summarizeUpstreamError(sample, httpStatus, upstreamResponse.headers.get('content-type'), secrets);
+        const type = rejectedSearchType(sample, upstreamError.message, request.tools);
+        if (!type) break;
+        rejectedTypes.add(type);
+        const fallback = portableRequest(originalRequest, rejectedTypes);
+        request = fallback.body;
+        omittedTools = fallback.omittedTools;
+        res.setHeader('x-ass-unavailable-tools', omittedTools.join(', '));
+        this.searchRejections.delete(searchKey);
+        if (this.searchRejections.size >= 256) this.searchRejections.delete(this.searchRejections.keys().next().value);
+        this.searchRejections.set(searchKey, { types: [...rejectedTypes], until: Date.now() + 60 * 60 * 1000 });
+        httpStatus = null;
+        upstreamId = undefined;
+        failureLayer = 'network';
+        upstreamResponse = await send(request);
+        armTimeout(true);
+        upstreamError = undefined;
+      }
+      const response = upstreamResponse.ok ? metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true)) : upstreamResponse;
       httpStatus = response.status;
       failureLayer = 'upstream';
       upstreamId = upstreamRequestId(response.headers, secrets);
@@ -500,8 +569,8 @@ class Router {
           res.end();
           throw Object.assign(Error(summary.message), { status: response.status, code: 'upstream_http_error' });
         }
-        const sample = await forwardErrorBody(response, () => {}, secrets);
-        const summary = summarizeUpstreamError(sample, response.status, response.headers.get('content-type'), secrets);
+        const summary = upstreamError || summarizeUpstreamError(
+          await forwardErrorBody(response, () => {}, secrets), response.status, response.headers.get('content-type'), secrets);
         upstreamFailure = summary.diagnostic;
         throw Object.assign(new Error(summary.message), { status: response.status, code: 'upstream_http_error' });
       }

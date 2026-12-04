@@ -1,5 +1,6 @@
 const fs = require('node:fs'), path = require('node:path');
 const { execFile } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const { isDeepStrictEqual: equal } = require('node:util');
 const TOML = require('@iarna/toml');
 const { atomic } = require('./config.cjs');
@@ -7,7 +8,10 @@ const { document, edit, hash } = require('./native-fields.cjs');
 const { claudeModelSettings, claudeModelEnv } = require('./accountless.cjs');
 const { compactTokenLimit } = require('./context-budget.cjs');
 const { codexModelId } = require('./models.cjs');
-const CLIENTS = ['codex', 'claude', 'pi'];
+const { compareCatalogPriority } = require('./codex-default-models.cjs');
+const { ids } = require('./client-registry.cjs');
+const { API_KEY_ENV, freehandModels } = require('./freehand.cjs');
+const CLIENTS = ids('wsl');
 const present = value => ({ exists: true, value });
 const fieldAt = (data, keys) => {
   for (const key of keys) {
@@ -41,7 +45,8 @@ function planFiles(desired, previous = [], contents) {
       const data = document(before, format).data;
       for (const field of old?.fields || []) {
         const current = fieldAt(data, field.keys), desired = next?.fields.find(f => equal(f.keys, field.keys));
-        if (!equal(current, field.after) && !(next && equal(current,
+        const freehandSelection = old.freehand && field.keys.length === 1 && ['model', 'reasoning_effort'].includes(field.keys[0]);
+        if (!freehandSelection && !equal(current, field.after) && !(next && equal(current,
           desired?.value === undefined ? { exists: false } : present(desired.value))))
           throw Error('WSL 受管配置被外部修改：' + field.keys.join('.'));
       }
@@ -62,7 +67,7 @@ function planFiles(desired, previous = [], contents) {
   }
   return { files: result, records };
 }
-function projection(id, source, info, base) {
+function projection(id, source, info, base, contents = {}) {
   const dir = info.dirs[id], file = name => path.posix.join(dir, name);
   const fields = (name, values, format = 'json') => ({ file: file(name), format,
     fields: Object.entries(values).map(([key, value]) => ({ keys: [key], value })) });
@@ -91,9 +96,27 @@ function projection(id, source, info, base) {
       ...Object.entries(env).map(([key, value]) => ({ keys: ['env', key], value })),
     ] }];
   }
+  if (id === 'freehand') {
+    const live = document(contents[file('config.json')] ?? null, 'json').data;
+    const models = freehandModels(source.providers);
+    const current = models.find(row => row.id === live.model);
+    const choice = current || models[0];
+    const effort = current && choice.model.efforts?.includes(live.reasoning_effort) && live.reasoning_effort !== 'ultra'
+      ? live.reasoning_effort : choice.model.defaultEffort;
+    return [
+      { ...fields('config.json', { provider: 'openai-responses', model: choice.id,
+        reasoning_effort: effort === 'ultra' ? 'max' : effort,
+        gateway: { api_base: base + '/clients/freehand/v1', api_key_env: API_KEY_ENV } }), freehand: true },
+      { file: file('auth.json'), format: 'json', fields: [{ keys: ['api_keys', API_KEY_ENV], value: source.localToken }] },
+    ];
+  }
   return source.files.map(row => ({ file: file(row.name), format: 'json', fields: row.fields }));
 }
 function filterProviders(id, source, excluded = []) {
+  if (id === 'freehand' && source) {
+    const providers = source.providers.filter(p => p.enabled && p.apiKey && p.models.some(m => m.enabled) && !excluded.includes(p.id));
+    return providers.length ? { providers } : null;
+  }
   if (!source || !excluded.length) return source;
   if (id === 'pi') {
     const { providerId } = require('./native-config.cjs');
@@ -124,13 +147,16 @@ function filterProviders(id, source, excluded = []) {
   if (!models.length) return null;
   plan.catalog = { ...plan.catalog, models };
   if (models.some(m => m.slug === source.model)) return { ...source, plan };
+  const visible = models.filter(m => (m.visibility ?? 'list') === 'list').sort(compareCatalogPriority);
   const next = models.find(m => m.slug === plan.defaultModel?.model) ||
-    models.find(m => m.visibility !== 'hide') || models[0];
+    visible.find(m => !m.slug.includes('::')) || visible[0];
+  if (!next) return null;
   return { ...source, plan, model: next.slug, effort: next.default_reasoning_level,
     contextWindow: next.context_window || next.max_context_window };
 }
-function windowsSources({ proxyConfig, nativeConfig, config, connections, router }) {
+function windowsSources({ proxyConfig, nativeConfig, config, connections, router, freehandProviders = [] }) {
   return Object.fromEntries(CLIENTS.map(id => {
+    if (id === 'freehand') return [id, { providers: freehandProviders }];
     if (!connections.enabled[id]) return [id, null];
     if (id !== 'pi') {
       const plan = proxyConfig.clients[id];
@@ -150,8 +176,8 @@ function windowsSources({ proxyConfig, nativeConfig, config, connections, router
   }));
 }
 class WslSync {
-  constructor({ dataDir, crypto, sources, port, executable = process.execPath, onChange = () => {}, run }) {
-    Object.assign(this, { dataDir, crypto, sources, port, executable, onChange });
+  constructor({ dataDir, crypto, sources, port, executable = process.execPath, onChange = () => {}, startRouter = async () => {}, run }) {
+    Object.assign(this, { dataDir, crypto, sources, port, executable, onChange, startRouter });
     this.file = path.join(dataDir, 'wsl-sync.enc.json');
     this.helper = fs.readFileSync(path.join(__dirname, 'wsl-agent.py'), 'utf8');
     this.run = run || this.execute.bind(this);
@@ -196,6 +222,11 @@ class WslSync {
     return state;
   }
   enabled(id) { return this.state.enabled[id] ?? !!this.info?.binaries[id]; }
+  freehandRouteEnabled() { return this.state.enabled.freehand !== false && !!this.state.records.freehand?.length; }
+  freehandRoutingState(providers) {
+    const source = filterProviders('freehand', { providers }, this.state.excludedProviders?.freehand);
+    return { providers: source?.providers || [], accountless: true, localToken: this.state.freehandToken };
+  }
   public() {
     return { distro: this.state.distro, distros: this.distros, distroRunning: !!this.info, busy: this.busy, error: this.error || '',
       clients: Object.fromEntries(CLIENTS.map(id => [id, { enabled: this.state.enabled[id] ?? (this.info ? this.enabled(id) : !!this.state.records[id]?.length),
@@ -273,6 +304,14 @@ class WslSync {
           const enabled = this.enabled(id);
           if (enabled && !this.info.binaries[id]) throw Error('未检测到此客户端的 WSL 命令');
           let source = enabled ? filterProviders(id, sources[id], this.state.excludedProviders?.[id]) : null;
+          if (id === 'freehand' && source) {
+            if (!this.state.freehandToken) {
+              this.state.freehandToken = randomBytes(32).toString('hex');
+              this.save();
+            }
+            source.localToken = this.state.freehandToken;
+            await this.startRouter();
+          }
           if (id === 'pi' && source) source = await this.piSource(source);
           if (id !== 'pi' && source) base ||= await this.bridge();
           const desired = source ? projection(id, source, this.info, base) : [];
@@ -280,7 +319,8 @@ class WslSync {
           const names = [...new Set([...desired, ...previous].map(f => f.file))];
           if (names.length) {
             const contents = await this.run(this.state.distro, { action: 'read', files: names });
-            const plan = planFiles(desired, previous, contents);
+            const next = id === 'freehand' && source ? projection(id, source, this.info, base, contents) : desired;
+            const plan = planFiles(next, previous, contents);
             if (plan.files.length) {
               this.state.pending = { id, ...plan }; this.save();
               await this.run(this.state.distro, { action: 'write', files: plan.files });

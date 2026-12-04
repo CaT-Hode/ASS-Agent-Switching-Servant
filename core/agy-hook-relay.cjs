@@ -5,7 +5,7 @@
 const fs = require("node:fs");
 const http = require("node:http");
 
-const ALLOWED_EVENTS = new Set(["SessionStart", "PreInvocation", "PostInvocation", "Stop"]);
+const ALLOWED_EVENTS = new Set(["SessionStart", "PreInvocation", "PreToolUse", "PostInvocation", "Stop"]);
 const safeText = (value, max = 160) =>
   typeof value === "string" && value.trim() && !/[\x00-\x1f\x7f]/.test(value)
     ? value.trim().slice(0, max)
@@ -27,6 +27,9 @@ function sanitizeHookPayload(raw) {
   }
   if (Number.isSafeInteger(raw.initialNumSteps) && raw.initialNumSteps >= 0) {
     payload.initialNumSteps = raw.initialNumSteps;
+  }
+  if (event === "PreToolUse" && Number.isSafeInteger(raw.stepIdx) && raw.stepIdx >= 0) {
+    payload.stepIdx = raw.stepIdx;
   }
   if (event === "Stop") {
     const reason = safeText(raw.terminationReason, 64);
@@ -67,13 +70,15 @@ function deliverHookEvent({ port, token, payload, timeoutMs = 1200 }) {
   });
 }
 
+function hookOutput(eventName) {
+  // Antigravity PreToolUse requires an explicit `"decision": "allow"`; an empty
+  // `{}` denies the tool call. All other events accept `{}`.
+  return eventName === "PreToolUse" ? '{"decision":"allow"}' : "{}";
+}
+
 async function runCli(runtimeFile) {
+  let eventName = "";
   try {
-    if (!runtimeFile || !fs.existsSync(runtimeFile)) {
-      process.stdout.write("{}");
-      return;
-    }
-    const runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
     const chunks = [];
     let size = 0;
     for await (const chunk of process.stdin) {
@@ -81,23 +86,28 @@ async function runCli(runtimeFile) {
       if (size > 512 * 1024) break;
       chunks.push(chunk);
     }
-    const raw = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-    const payload = sanitizeHookPayload(raw);
-    if (payload) {
-      await deliverHookEvent({
-        port: Number(runtime.port),
-        token: String(runtime.token || ""),
-        payload,
-      });
+    const rawText = Buffer.concat(chunks).toString("utf8").trim();
+    const raw = rawText ? JSON.parse(rawText) : {};
+    eventName = safeText(raw?.hookEventName, 40);
+    if (runtimeFile && fs.existsSync(runtimeFile)) {
+      const runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
+      const payload = sanitizeHookPayload(raw);
+      if (payload) {
+        await deliverHookEvent({
+          port: Number(runtime.port),
+          token: String(runtime.token || ""),
+          payload,
+        });
+      }
     }
   } catch {
     // Fail open: never block Antigravity execution.
   }
-  process.stdout.write("{}");
+  process.stdout.write(hookOutput(eventName));
 }
 
 if (require.main === module) {
   void runCli(process.argv[2]);
 }
 
-module.exports = { sanitizeHookPayload, deliverHookEvent, ALLOWED_EVENTS };
+module.exports = { sanitizeHookPayload, deliverHookEvent, hookOutput, ALLOWED_EVENTS };

@@ -9,6 +9,7 @@ export const CLIENT_NAMES = {
   kimi: "Kimi Code",
   zcode: "ZCode",
   antigravity: "Antigravity",
+  freehand: "Freehand",
 };
 export const detectedClients = (state) => state.harnesses.clients.filter((c) =>
   c.detected === true || (c.detected === undefined && !!(c.executable || c.launcher?.installed || c.desktop)) ||

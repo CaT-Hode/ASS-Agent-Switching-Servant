@@ -40,6 +40,7 @@ ASS（Agent-Switching-Servant）是 Windows 桌面的 AI 路由与账户助手�
 | Antigravity | Windows App、IDE 和 CLI 的安装识别，保存与切换 Google 账户，后台刷新当前账户的订阅额度与点数。支持独立模型窗口、CLI Gateway、原生观测和个人窗口 MCP |
 | OpenCode | 原生账户、Go / Zen API、本机模型目录和第三方模型接入 |
 | pi | 兼容的本机 OAuth、第三方模型接入与 WSL 同步 |
+| Freehand | WSL 中的供应商模型同步、原生模型列表和 ASS 请求监控 |
 | DeepSeek Harness | DeepSeek API 余额、模型目录、第三方模型接入和插件日账本 |
 | Kimi Code | 新旧 CLI、原生 API / OAuth、编程额度和加量包、第三方模型接入 |
 | ZCode | CLI 与 Windows 桌面入口、原生 API / OAuth、Start / Coding Plan 额度、第三方模型接入 |
@@ -63,6 +64,8 @@ ASS（Agent-Switching-Servant）是 Windows 桌面的 AI 路由与账户助手�
 ### WSL
 
 Codex、Claude Code 和 pi 可将 Windows 上已应用的接入同步到正在运行的 WSL 发行版。在 **设置 → 客户端** 检测、选择发行版或关闭自动同步，发行版内需安装 Python 3 和对应客户端。供应商接入区的 **WSL** 开关可逐供应商控制同步范围。ASS 处理路径转换和 Windows 本机路由转接，现有 Linux 会话、权限与工具配置会保留。
+
+Freehand 在 **客户端 → Freehand** 独立接入 ASS 中已启用的供应商。同步后在 WSL 内打开新会话，使用 **/model** 或 **freehand models** 查看可用模型。Freehand 使用本地凭据连接 ASS，现有登录和会话由 Freehand 保留。关闭 WSL 同步会撤回 ASS 管理的设置。[Freehand Gateway](https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md)
 
 ## 用量、额度与请求监控
 

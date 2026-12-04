@@ -125,7 +125,8 @@ def control(data):
     if action == 'inspect':
         home = str(Path.home())
         dirs = {key: os.environ.get(env) or home + suffix for key, env, suffix in [
-            ('codex', 'CODEX_HOME', '/.codex'), ('claude', 'CLAUDE_CONFIG_DIR', '/.claude'), ('pi', 'PI_CODING_AGENT_DIR', '/.pi/agent')]}
+            ('codex', 'CODEX_HOME', '/.codex'), ('claude', 'CLAUDE_CONFIG_DIR', '/.claude'),
+            ('pi', 'PI_CODING_AGENT_DIR', '/.pi/agent'), ('freehand', 'FREEHAND_HOME', '/.freehand')]}
         return {'home': home, 'dirs': dirs, 'binaries': {name: binary(name) for name in dirs}}
     if action == 'read':
         return {file: content(path_for(file)) for file in data['files']}

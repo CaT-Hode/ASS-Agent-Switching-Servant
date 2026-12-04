@@ -50,9 +50,9 @@ class RequestMetrics {
       const patch = {
         inputTokens: tokenCount(usage.input_tokens ?? usage.prompt_tokens),
         outputTokens: tokenCount(usage.output_tokens ?? usage.completion_tokens),
-        cacheReadTokens: tokenCount(usage.cache_read_input_tokens ?? usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens),
+        cacheReadTokens: tokenCount(usage.cache_read_input_tokens ?? usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_content_token_count),
         cacheWriteTokens: tokenCount(usage.cache_creation_input_tokens),
-        reasoningTokens: tokenCount(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens),
+        reasoningTokens: tokenCount(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens ?? usage.thoughts_token_count),
       };
       this.usage ||= {};
       for (const [key, value] of Object.entries(patch)) if (value !== null) this.usage[key] = value;
@@ -69,14 +69,22 @@ class RequestMetrics {
           (this.usage.cacheReadTokens || 0) + (this.usage.cacheWriteTokens || 0);
       }
     }
-    if (event.usageMetadata && typeof event.usageMetadata === 'object') {
-      const gm = event.usageMetadata;
-      const thoughts = tokenCount(gm.thoughtsTokenCount);
-      const candidates = tokenCount(gm.candidatesTokenCount);
+    const gm = event.usageMetadata || event.usage_metadata;
+    if (gm && typeof gm === 'object') {
+      const prompt = tokenCount(gm.promptTokenCount ?? gm.prompt_token_count);
+      const thoughts = tokenCount(gm.thoughtsTokenCount ?? gm.thoughts_token_count);
+      const candidates = tokenCount(gm.candidatesTokenCount ?? gm.candidates_token_count);
+      const total = tokenCount(gm.totalTokenCount ?? gm.total_token_count);
+      const toolUsePrompt = tokenCount(gm.toolUsePromptTokenCount ?? gm.tool_use_prompt_token_count) || 0;
+      const outputTokens = candidates !== null || thoughts !== null
+        ? (candidates || 0) + (thoughts || 0)
+        : total !== null && prompt !== null && total >= prompt + toolUsePrompt
+          ? total - prompt - toolUsePrompt
+          : null;
       const patch = {
-        inputTokens: tokenCount(gm.promptTokenCount),
-        outputTokens: candidates !== null ? candidates + (thoughts || 0) : null,
-        cacheReadTokens: tokenCount(gm.cachedContentTokenCount),
+        inputTokens: prompt,
+        outputTokens,
+        cacheReadTokens: tokenCount(gm.cachedContentTokenCount ?? gm.cached_content_token_count),
         reasoningTokens: thoughts,
       };
       this.usage ||= {};
@@ -87,7 +95,7 @@ class RequestMetrics {
         this.reportedVisibleTokens = reportedVisible; this.reportedVisibleAtUnits = this.visibleUnits;
       }
     }
-    if (event.usage || event.response?.usage || event.usageMetadata || ['response.completed', 'response.incomplete', 'message_stop'].includes(event.type)) this.last = receivedAt;
+    if (event.usage || event.response?.usage || gm || ['response.completed', 'response.incomplete', 'message_stop'].includes(event.type)) this.last = receivedAt;
   }
   observe(response, signal, onData = () => {}) {
     if (!response.body) return response;
@@ -107,8 +115,17 @@ class RequestMetrics {
           if (chunk) { size += chunk.byteLength; if (size > 4 * 1024 * 1024) { disabled = true; chunks = []; return; } chunks.push(Buffer.from(chunk)); }
           if (done && size) {
             const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            this.event(value, receivedAt);
-            assertTaskOutcome(value);
+            if (Array.isArray(value)) {
+              for (const item of value) {
+                if (item && typeof item === 'object') {
+                  this.event(item, receivedAt);
+                  assertTaskOutcome(item);
+                }
+              }
+            } else {
+              this.event(value, receivedAt);
+              assertTaskOutcome(value);
+            }
             chunks = [];
           }
         }

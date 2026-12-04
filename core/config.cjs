@@ -144,6 +144,11 @@ class ConfigManager {
       return { attached: false, provider: "unknown" };
     }
   }
+  nativeModelSelection() {
+    const baseline = this.preflightDetach()?.next;
+    const text = baseline ?? (fs.existsSync(this.file) ? fs.readFileSync(this.file, "utf8") : "");
+    return selection(TOML.parse(text));
+  }
   prepareAttach(defaultModel = null, localToken = "", gatewayAuth = false) {
     const old = fs.existsSync(this.file) ? fs.readFileSync(this.file, "utf8") : "";
     // Validate ownership, restore the baseline in memory, then apply the new

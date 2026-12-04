@@ -43,6 +43,7 @@ const harnessBrands = {
   kimi: "kimi",
   zcode: "zai",
   antigravity: "antigravity",
+  freehand: "freehand",
 };
 
 export function harnessLogo(id) {

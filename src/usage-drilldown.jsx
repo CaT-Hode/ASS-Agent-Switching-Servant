@@ -37,7 +37,7 @@ export function UsageDrilldown({ selection, onClose, onOpenConversation, act }) 
       <p className="usage-drill-status">选中范围 · {count(result.selected.calls)} 次调用 · {count(total(result.selected))} Tokens</p>
       {!result.projects.length && !result.unallocated.calls && !total(result.unallocated) ? <p className="muted tiny">此范围暂无会话用量</p> : null}
       {result.projects.map((project) => <div className="usage-drill-project" key={project.id}>
-        <button type="button" className="usage-drill-project-heading" aria-expanded={open === project.id} onClick={() => setExpanded(open === project.id ? null : project.id)}>
+        <button type="button" className="usage-drill-project-heading ass-glass-disclosure" aria-expanded={open === project.id} onClick={() => setExpanded(open === project.id ? null : project.id)}>
           <ChevronRight size={15} /><strong>{project.name}</strong><span>{count(project.sessions.length)} 个会话 · {count(total(project.selected))} Tokens</span>
         </button>
         {open === project.id ? <ul className="usage-drill-sessions">

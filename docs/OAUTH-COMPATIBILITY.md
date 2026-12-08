@@ -58,7 +58,7 @@
 
 现有实际转移核心是 `core/oauth-import.cjs`，而非 `oauth-transfer.cjs`。`HarnessManager.oauthSources()` 调用 `enumerateSources()`；`HarnessManager.importOAuth(sourceId, label)` 在导入前重新读取来源并调用 `normalizeOAuth()`，随后创建 **新的 ASS pi profile**，写该 profile 的 `auth.json`。目前没有 Codex → OpenCode 原生导入实现。
 
-既有 IPC 为 `pi-import-oauth(sourceId, label)`，在 `electron/main.cjs` 注册并由 `electron/preload.cjs` 暴露；`src/clients.jsx` 从 `state.harnesses.oauthSources` 展示来源。接口保持不变，UI 补充了不兼容的具体原因与刷新轮换警告。原有导入确认仍是实际执行复制的独立操作，“检查能否”没有执行该操作。
+现有本机接口为 `pi-import-oauth(sourceId, label)`，由 `desktop/main.cjs` 注册。客户端页面从 `state.harnesses.oauthSources` 展示来源、不兼容原因和刷新轮换提示。实际复制凭据仍须确认导入。
 
 核心保留可辨认的 legacy 文件格式，但拒绝新 SIWC markers、明确不匹配的 client/issuer/resource/account、错误 Codex auth mode、缺失字段和不能判定的 OpenCode grant。OpenCode 的 `openai` 不能仅凭 provider 名称映射为 legacy。允许的旧转移不丢失 account ID，也不覆盖来源和已有 profile。没有新增 SIWC 复制或注册功能。
 

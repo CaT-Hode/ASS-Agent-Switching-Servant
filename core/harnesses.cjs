@@ -466,7 +466,10 @@ class HarnessManager {
     return { ...source, blocked };
   }
   launcher(harness) {
-    this.spec(harness);
+    return memoRead(this, ["launcher", harness], () => this.readLauncher(harness));
+  }
+  readLauncher(harness) {
+    const spec = this.spec(harness);
     const selected = this.state.executables[harness];
     const candidates = this.discovery[harness] || [];
     const ready = candidates.filter((c) => c.ready);
@@ -486,7 +489,7 @@ class HarnessManager {
       harness,
       selected ||
         this.detected[harness] ||
-        findExecutable(this.spec(harness).command, this.launchEnv),
+        findExecutable(spec.command, this.launchEnv),
       this.launchEnv,
     );
   }
@@ -769,9 +772,6 @@ class HarnessManager {
     this.state.selected[harness] = id;
     this.save();
   }
-  selectModel(harness, accountId, model) {
-    throw Error("请在客户端内选择模型；ASS 接入范围已改为供应商开关");
-  }
   discoverNativeApis(harness, nativeAccounts, clientContext = {}) {
     const spec = this.spec(harness);
     let accounts = nativeAccounts;
@@ -824,6 +824,9 @@ class HarnessManager {
   }
   nativeApis(harness) { return this.nativeApiProfilesByHarness[harness] || []; }
   effectiveProviders(harness) {
+    return memoRead(this, ["effectiveProviders", harness], () => this.readEffectiveProviders(harness));
+  }
+  readEffectiveProviders(harness) {
     const providers = this.options.protocols?.providers(harness) || this.getState().providers;
     const overrides = this.state.injections[harness]?.modelProtocols;
     if (!overrides) return providers;

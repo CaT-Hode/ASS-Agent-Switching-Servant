@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { GlassTextField } from "./glass-text-field.jsx";
 import {
   Terminal,
   KeyRound,
@@ -16,7 +17,7 @@ import {
   ArrowRightLeft,
   MessagesSquare,
 } from "./icons.jsx";
-import { Modal } from "./editors.jsx";
+import { DialogButton, Modal } from "./editors.jsx";
 import { transitionUI } from './surface-motion.jsx';
 import {
   AddAccount,
@@ -25,6 +26,7 @@ import {
   OfficialApiForm,
 } from "./account-dialogs.jsx";
 import { ActionMenu } from "./menus.jsx";
+import { GlassFormSelect } from "./glass-form-select.jsx";
 import { AccountProfile, AccountPlan } from "./account-profile.jsx";
 import { ConnectionStatus, ConnectionPill, ConnectionService, ClientActivity } from "./connections.jsx";
 import { ClientInjection } from "./client-injection.jsx";
@@ -71,7 +73,7 @@ export function AccountForm({ client, onClose, onSave, initialProvider = "" }) {
       >
         <label className="field">
           账户名称
-          <input
+          <GlassTextField
             required
             maxLength={60}
             value={label}
@@ -80,15 +82,9 @@ export function AccountForm({ client, onClose, onSave, initialProvider = "" }) {
           />
         </label>
         {client.id === "pi" && (
-          <label className="field">
-            授权服务
-            <select required
-              value={provider}
-              onChange={(e) => setProvider(e.target.value)}
-            ><option value="">选择本机 pi 支持的 OAuth</option>
-              {(client.oauthProviders || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </label>
+          <GlassFormSelect className="field" label="授权服务" visibleLabel required name="provider"
+            value={provider || null} onValueChange={setProvider} placeholder="选择本机 pi 支持的 OAuth"
+            options={(client.oauthProviders || []).map(p => ({ value: p.id, label: p.name }))} />
         )}
         {error && (
           <p role="alert" className="error-box">
@@ -96,12 +92,12 @@ export function AccountForm({ client, onClose, onSave, initialProvider = "" }) {
           </p>
         )}
         <footer>
-          <button type="button" className="button" onClick={onClose}>
+          <DialogButton onClick={onClose}>
             取消
-          </button>
-          <button className="button primary" disabled={busy}>
+          </DialogButton>
+          <DialogButton type="submit" primary busy={busy}>
             {busy ? "正在创建…" : "创建账户"}
-          </button>
+          </DialogButton>
         </footer>
       </form>
     </Modal>
@@ -247,29 +243,13 @@ function AccountCard({
           onClick={() => renameAgy(a)}>编辑备注</button>}
         {!client.nativeLoginOnly && a.kind !== "oauth-history" && <div className="actions">
           {a.kind !== "api" && a.authType !== "api" && (
-            <>
-              <button
-                className="icon-button"
-                title="登录授权"
-                aria-label={a.label + " 登录授权"}
-                disabled={!client.executable || !!busy}
-                onClick={() => run(a, "login")}
-              >
-                <LogIn size={15} />
-              </button>
-              <button
-                className="icon-button"
-                title="退出授权"
-                aria-label={a.label + " 退出授权"}
-                disabled={!client.executable || !!busy}
-                onClick={() => run(a, "logout")}
-              >
-                <LogOut size={15} />
-              </button>
-            </>
+            <ActionMenu compact label={a.label + " 授权操作"} disabled={!client.executable || !!busy} items={[
+              { label: "登录授权", icon: LogIn, action: () => run(a, "login") },
+              { label: "退出授权", icon: LogOut, action: () => run(a, "logout") },
+            ]} />
           )}
-          <button
-            className="button"
+          <DialogButton
+            icon={<Terminal />}
             title={
               client.launcher?.kind === "desktop"
                 ? `独立账户启动需要 ${client.name} CLI；可在右上角打开桌面端`
@@ -283,9 +263,8 @@ function AccountCard({
             }
             onClick={() => run(a, "launch")}
           >
-            <Terminal size={14} />
             启动
-          </button>
+          </DialogButton>
         </div>}
       </footer>}
     </article>
@@ -424,7 +403,8 @@ export function Clients({
     <>
       <div className="clients-toolbar page-action-bar">
         <div className="page-actions">
-          <button className="button" disabled={!!busy || state.connections.busy || !Object.values(state.connections.clients).some(c => c.enabled)}
+          <DialogButton icon={<RefreshCw />} busy={busy === "connections-refresh"}
+            disabled={!!busy || state.connections.busy || !Object.values(state.connections.clients).some(c => c.enabled)}
             title="同步已开启的接入；跳过正在请求或有配置冲突的客户端"
             onClick={() => act("connections-refresh", async () => {
               setRefreshResult(null);
@@ -432,9 +412,8 @@ export function Clients({
               setRefreshResult(result);
               return result;
             })}>
-            <RefreshCw size={15} className={busy === "connections-refresh" ? "spin" : undefined} />
             {busy === "connections-refresh" ? "正在同步接入…" : "同步全部接入"}
-          </button>
+          </DialogButton>
         </div>
       </div>
       {state.connections.error && (
@@ -528,17 +507,13 @@ export function Clients({
                       return result;
                     })}><Terminal size={16} /></button>
                 )}
-                <button
-                  className="icon-button"
-                  aria-label="刷新状态"
-                  title="刷新账户、额度和模型"
-                  disabled={!!busy}
-                  onClick={() => act("client-refresh", () => api.call("client-refresh", client.id))}
-                >
-                  <RefreshCw size={14} />
-                </button>
-                {["codex", "claude"].includes(client.id) && <button className="icon-button" aria-label="查看保留的对话" title="对话管理"
-                  onClick={() => onConversations?.(client.id)}><MessagesSquare size={18} /></button>}
+                <ActionMenu label={`${client.name} 客户端操作`} items={[
+                  { label: "刷新状态", icon: RefreshCw, disabled: !!busy,
+                    action: () => act("client-refresh", () => api.call("client-refresh", client.id)) },
+                  ["codex", "claude"].includes(client.id) && onConversations && {
+                    label: "查看保留的对话", icon: MessagesSquare, action: () => onConversations(client.id),
+                  },
+                ]} />
                 {client.id === "codex" && <CodexDesktopLaunch desktop={client.desktop}
                   connection={state.connections.clients.codex} {...{ busy }} onLaunch={openDesktop} />}
                 {client.id === "antigravity" && (() => {
@@ -592,9 +567,9 @@ export function Clients({
             {launchNotice && <p className="codex-launch-result" role="status">{launchNotice}</p>}
             <ClientInjection key={"injection:" + client.id} {...{ client, state, act, busy, onManage }} />
             <header className="client-accounts-heading"><h3>官方账户 <span className="count">{client.accounts.length}</span></h3>
-              {!client.nativeLoginOnly && <button className="button" ref={addButton} onClick={() => setAdding(true)}><Plus size={14} />添加账户</button>}
-              {antigravitySelected && client.launcher?.ready && <button className="button" disabled={!!busy}
-                onClick={() => setAddingAgy(true)}><Plus size={14} />添加 Google 账户</button>}
+              {!client.nativeLoginOnly && <DialogButton ref={addButton} icon={<Plus />} onClick={() => setAdding(true)}>添加账户</DialogButton>}
+              {antigravitySelected && client.launcher?.ready && <DialogButton disabled={!!busy} icon={<Plus />}
+                onClick={() => setAddingAgy(true)}>添加 Google 账户</DialogButton>}
               {["kimi", "zcode"].includes(client.id) && <button className="icon-button" disabled={!!busy}
                 aria-label={"登录 " + client.name + " 账户"} title="登录账户"
                 onClick={() => act("native-login-preview", async () => {
@@ -739,20 +714,20 @@ function NativeLoginDialog({ preview, onClose, onDone }) {
     onClose={onClose} dismissible={!pending}
     fallbackFocus={() => document.querySelector('.client-accounts-heading button')}>
     <div className="native-login-options" role="group" aria-label="登录区域或供应商">
-      {preview.choices.map((item) => <button key={item.id} className="button"
-        aria-pressed={item.id === choice} disabled={pending} onClick={() => setChoice(item.id)}>{item.label}</button>)}
+      {preview.choices.map((item) => <DialogButton key={item.id} primary={item.id === choice}
+        aria-pressed={item.id === choice} disabled={pending} onClick={() => setChoice(item.id)}>{item.label}</DialogButton>)}
     </div>
     <p>请先结束客户端内的任务。登录会更新当前账户，可能调整默认模型；旧账户先保存，不自动重启客户端。</p>
     <details className="account-origin"><summary>登录位置</summary><code>{preview.target}</code></details>
     {error && <p className="error-box" role="alert">{error}</p>}
     <footer>
-      <button className="button" disabled={pending} onClick={onClose} data-autofocus>取消</button>
-      <button className="button primary" disabled={pending} onClick={async () => {
+      <DialogButton disabled={pending} onClick={onClose} data-autofocus>取消</DialogButton>
+      <DialogButton primary busy={pending} onClick={async () => {
         setPending(true); setError("");
         try { const result = await api.call("native-login-apply", preview.ticket, choice, true); onDone(result.message); }
         catch (e) { setError(e.message); }
         finally { setPending(false); }
-      }}>{pending ? "打开中…" : "确定"}</button>
+      }}>{pending ? "打开中…" : "确定"}</DialogButton>
     </footer>
   </Modal>;
 }
@@ -761,20 +736,20 @@ function OAuthSwitchDialog({ preview, onClose, onDone }) {
   const [pending, setPending] = useState(false), [error, setError] = useState(""), [mode, setMode] = useState("none");
   return <Modal title={"切换 " + preview.clientName + " 账户"} className="oauth-switch-dialog"
     onClose={onClose} dismissible={!pending}
-    fallbackFocus={() => document.querySelector('.client-heading button[aria-label="刷新状态"]')}>
+    fallbackFocus={() => document.querySelector('.client-heading .action-menu button, .client-heading button[aria-label="刷新状态"]')}>
     <p>切换到 <strong>{preview.label}</strong>？当前登录与本地对话会保留。</p>
     {preview.harness === "antigravity" && <p>下次启动 AGY 时使用此账户。共用 Windows 凭据的 Antigravity App 和 IDE 也会读取这次选择。</p>}
     <ClientProcessChoice plan={preview.lifecycle} value={mode} onChange={setMode} disabled={pending} actionLabel="仅切换账户" />
     <details className="account-origin"><summary>目标凭据位置</summary><code>{preview.target}</code></details>
     {error && <p className="error-box" role="alert">{error}</p>}
     <footer>
-      <button className="button" disabled={pending} onClick={onClose} data-autofocus>取消</button>
-      <button className="button primary" disabled={pending} onClick={async () => {
+      <DialogButton disabled={pending} onClick={onClose} data-autofocus>取消</DialogButton>
+      <DialogButton primary busy={pending} onClick={async () => {
         setPending(true); setError("");
         try { const result = await api.call("oauth-switch-apply", preview.ticket, true, mode); onDone(result.message); }
         catch (e) { setError(e.message); }
         finally { setPending(false); }
-      }}>{pending ? "切换中…" : "确定"}</button>
+      }}>{pending ? "切换中…" : "确定"}</DialogButton>
     </footer>
   </Modal>;
 }
@@ -788,13 +763,13 @@ function AntigravityAddDialog({ onClose, onDone }) {
     <p>完成后，这个账户会出现在列表中。退出 AGY 后可以切换回之前保存的账户。</p>
     {error && <p className="error-box" role="alert">{error}</p>}
     <footer>
-      <button className="button" disabled={pending} onClick={onClose} data-autofocus>取消</button>
-      <button className="button primary" disabled={pending} onClick={async () => {
+      <DialogButton disabled={pending} onClick={onClose} data-autofocus>取消</DialogButton>
+      <DialogButton primary busy={pending} onClick={async () => {
         setPending(true); setError("");
         try { await api.call("antigravity-add-account"); onDone(); }
         catch (e) { setError(e.message); }
         finally { setPending(false); }
-      }}>{pending ? "打开中…" : "打开 AGY 登录"}</button>
+      }}>{pending ? "打开中…" : "打开 AGY 登录"}</DialogButton>
     </footer>
   </Modal>;
 }
@@ -811,13 +786,13 @@ function AntigravityRenameDialog({ account, onClose }) {
       finally { setPending(false); }
     }}>
       <label className="field">本机显示名称
-        <input value={alias} onChange={(event) => setAlias(event.target.value)} disabled={pending}
+        <GlassTextField value={alias} onChange={(event) => setAlias(event.target.value)} disabled={pending}
           placeholder={account.label} maxLength={48} data-autofocus />
       </label>
       {error && <p className="error-box" role="alert">{error}</p>}
       <footer>
-        <button type="button" className="button" disabled={pending} onClick={onClose}>取消</button>
-        <button type="submit" className="button primary" disabled={pending}>{pending ? "保存中…" : "保存"}</button>
+        <DialogButton disabled={pending} onClick={onClose}>取消</DialogButton>
+        <DialogButton type="submit" primary busy={pending}>{pending ? "保存中…" : "保存"}</DialogButton>
       </footer>
     </form>
   </Modal>;

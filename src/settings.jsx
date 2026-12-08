@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, Download, Folder, Info, Monitor, Settings2, Upload } from './icons.jsx';
 import { ThemeControl } from './theme.jsx';
 import { Updates } from './updates.jsx';
@@ -7,6 +7,9 @@ import { SettingsSwitch } from './settings-switch.jsx';
 import { SettingsRange } from './settings-range.jsx';
 import { ClientSettings } from './settings-client.jsx';
 import { SettingsWidgetPreview } from './settings-widget-preview.jsx';
+import { ActionMenu } from './menus.jsx';
+import { GlassFormSelect } from './glass-form-select.jsx';
+import { observeGlassLens, positionGlassLens } from './glass-lens.mjs';
 import { WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, widgetWidth, widgetWidthSetting } from '../core/request-widget-view.mjs';
 import './settings.css';
 
@@ -31,10 +34,9 @@ function SwitchRow({ label, detail, ...props }) {
 
 function NumberOptions({ label, value, values, format = String, onChange, disabled }) {
   const options = [...new Set([...values, value])].sort((a, b) => a - b);
-  return <select className="settings-select" aria-label={label} value={value} disabled={disabled}
-    onChange={event => onChange(Number(event.target.value))}>
-    {options.map(option => <option key={option} value={option}>{format(option)}</option>)}
-  </select>;
+  return <GlassFormSelect className="settings-select" label={label} value={String(value)} disabled={disabled}
+    options={options.map(option => ({ value: String(option), label: format(option) }))}
+    onValueChange={option => onChange(Number(option))} />;
 }
 
 const columns = [
@@ -82,7 +84,7 @@ function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
       </div>
       <section className="settings-group" aria-label="悬浮窗外观">
         <div className="settings-group-heading"><h4>外观</h4>
-          <button type="button" className="text-button" disabled={disabled}
+          <button type="button" className="text-button ass-glass-quiet" disabled={disabled}
             onClick={() => configure({ rows: 5, width: 340, radius: WIDGET_MAX_RADIUS, ...WIDGET_GLASS_DEFAULTS })}>恢复默认外观</button>
         </div>
         <div className="settings-card">{renderRanges(widgetRanges)}</div>
@@ -111,18 +113,18 @@ function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
               : index === 0 ? '显示在热力图下方。' : undefined;
             return <div key={index} className="settings-row settings-widget-quota-row">
               <div className="settings-row-copy"><strong>{label}</strong>{detail && <p>{detail}</p>}</div>
-              <select className="settings-select" value={current} aria-label={label}
+              <GlassFormSelect className="settings-select" value={current} label={label}
                 disabled={disabled || (!quotaChoices.length && !current) || (index === 1 && !quotaIds[0])}
-                onChange={event => {
+                options={[
+                  { value: '', label: '不显示' },
+                  ...(current && !quotaChoices.some(choice => choice.id === current) ? [{ value: current, label: '原选择暂不可用' }] : []),
+                  ...quotaChoices.filter(choice => choice.id !== quotaIds[1 - index]).map(choice => ({ value: choice.id, label: choice.label })),
+                ]}
+                onValueChange={value => {
                   const next = [...quotaIds];
-                  next[index] = event.target.value;
+                  next[index] = value;
                   configure({ quotaBars: next.filter(Boolean) });
-                }}>
-                <option value="">不显示</option>
-                {current && !quotaChoices.some(choice => choice.id === current) && <option value={current}>原选择暂不可用</option>}
-                {quotaChoices.filter(choice => choice.id !== quotaIds[1 - index]).map(choice =>
-                  <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-              </select>
+                }} />
             </div>;
           })}
         </div>
@@ -135,12 +137,15 @@ function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
 
 export function Settings({ state, act, busy, section, setSection, remember }) {
   const [exportOpen, setExportOpen] = useState(false);
+  const navigation = useRef(null);
   const preferences = state.preferences;
   const current = sections.find(([id]) => id === section) || sections[0];
+  useLayoutEffect(() => observeGlassLens(navigation.current), []);
+  useLayoutEffect(() => { positionGlassLens(navigation.current); }, [current]);
   return <div className="settings-page">
     <header className="settings-heading"><h2>设置</h2></header>
     <div className="settings-layout">
-      <nav aria-label="设置分类" className="settings-navigation">
+      <nav ref={navigation} aria-label="设置分类" className="settings-navigation ass-glass-lens">
         {sections.map(([id, label, Icon]) => <button type="button" key={id} aria-current={id === current[0] ? 'page' : undefined}
           onClick={() => setSection(id)}><Icon size={17} /><span>{label}</span></button>)}
       </nav>
@@ -168,10 +173,10 @@ export function Settings({ state, act, busy, section, setSection, remember }) {
             <div className="settings-group-heading"><h4>配置文件</h4></div>
             <div className="settings-card">
               <SettingsRow label="供应商配置" detail="在本机导入或导出 API 供应商与模型。导出默认移除密钥。">
-                <div className="actions"><button type="button" className="button" disabled={!!busy} onClick={() => act('import', () => window.ass.call('import'))}>
-                  <Upload size={15} />导入配置</button>
-                <button type="button" className="button export-config-button" disabled={!!busy} onClick={() => setExportOpen(true)}>
-                  <Download size={15} />导出配置</button></div>
+                <ActionMenu label="供应商配置操作" disabled={!!busy} items={[
+                  { label: '导入配置', icon: Upload, action: () => act('import', () => window.ass.call('import')) },
+                  { label: '导出配置', icon: Download, action: () => setExportOpen(true) },
+                ]} />
               </SettingsRow>
               <SettingsRow label="ASS 数据目录" detail={<code className="settings-path">{state.dataDir}</code>}>
                 <button type="button" className="button" disabled={!!busy} onClick={() => act('data', () => window.ass.call('open-data'))}>

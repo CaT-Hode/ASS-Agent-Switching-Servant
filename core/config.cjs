@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const TOML = require("@iarna/toml");
 const { isDeepStrictEqual: equal } = require("node:util");
+const { memoRead } = require("./read-scope.cjs");
 const START = "# >>> ass managed start";
 const END = "# <<< ass managed end";
 // Codex owns these live UI preferences even when they happen to sit between
@@ -118,6 +119,9 @@ class ConfigManager {
     this.legacyChatgptBaseUrl = `http://127.0.0.1:${port}/clients/ASS/backend-api/`;
   }
   status() {
+    return memoRead(this, ['status'], () => this.readStatus());
+  }
+  readStatus() {
     try {
       const text = fs.readFileSync(this.file, "utf8"), c = TOML.parse(text);
       const provider = c.model_providers?.ASS;

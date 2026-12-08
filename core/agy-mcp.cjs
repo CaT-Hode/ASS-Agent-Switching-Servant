@@ -1,17 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 const { atomic } = require("./config.cjs");
 const { safePath } = require("./native-fields.cjs");
 const { findExecutable } = require("./client-launcher.cjs");
 const { authorized } = require("./harness-route.cjs");
 const { readJSON } = require("./request-body.cjs");
-const { RequestMetrics } = require("./request-metrics.cjs");
-const { protocolEndpoint } = require("./provider-transport.cjs");
-const { forwardErrorBody, summarizeUpstreamError, redact, upstreamRequestId } = require("./http-passthrough.cjs");
-const { requestFailure } = require('./diagnostic-failure.cjs');
+const { runAgyUpstream } = require("./agy-route.cjs");
+const { redact } = require("./http-passthrough.cjs");
 const {
   agyModelCatalog,
   defaultAgyModelId,
@@ -478,218 +475,49 @@ function terminateChildProcess(child) {
   }
 }
 
-async function handleMcpAsk(router, req, res) {
-  const began = Date.now();
-  const controller = new AbortController();
-  const metrics = new RequestMetrics({ began });
-  const requestId = crypto.randomUUID();
-  let timer;
-  const armTimeout = (idle = false) => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () =>
-        controller.abort(
-          Object.assign(
-            new Error(idle ? "上游连续 5 分钟未返回数据，请重试" : "上游请求超过 5 分钟，请重试"),
-            { name: "TimeoutError", code: idle ? "upstream_idle_timeout" : "upstream_timeout", status: 504 },
-          ),
-        ),
-      300000,
-    );
-  };
-
-  let resolved;
-  let httpStatus = null;
-  let upstreamId, upstreamFailure;
-  let failureLayer = 'local';
-  const secrets = [router.clientToken].filter(Boolean);
-
-  try {
-    const body = await readJSON(req, 4 * 1024 * 1024);
-    const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
-    if (!prompt) {
-      throw Object.assign(Error("prompt 不能为空"), { status: 400 });
-    }
-    if (prompt.length > MAX_ASK_PROMPT_CHARS) {
-      throw Object.assign(Error(`prompt 超过最大长度限制（${MAX_ASK_PROMPT_CHARS} 字符）`), { status: 400 });
-    }
-    const system = typeof body?.system === "string" ? body.system.trim() : "";
-    const temperature =
-      typeof body?.temperature === "number" && Number.isFinite(body.temperature) && body.temperature >= 0 && body.temperature <= 2
-        ? body.temperature
-        : undefined;
-    const maxTokens =
-      Number.isInteger(body?.max_tokens) && body.max_tokens > 0 ? Math.min(262144, body.max_tokens) : undefined;
-
-    const state = router.getState("antigravity") || {};
-    resolved = resolveDefaultOrRequestedModel(body?.model, state);
-    const { provider, model, routeId } = resolved;
-    const protocol = model.wireApi;
-    secrets.push(provider.apiKey);
-
-    const pending = router.requests.get(req);
-    router.monitorRequest(
-      req,
-      {
-        requestId,
-        model: model.model,
-        source: provider.name,
-        protocol,
-        providerId: provider.id,
-        operation: "mcp-ask",
-      },
-      metrics,
-    );
-
-    const geminiBody = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      generationConfig: {
-        ...(temperature !== undefined ? { temperature } : {}),
-        ...(maxTokens !== undefined ? { maxOutputTokens: maxTokens } : {}),
-      },
-    };
-    const upstreamBody = geminiRequest(geminiBody, model, protocol);
-
-    const headers = {
-      ...provider.extraHeaders,
-      "content-type": "application/json",
-      accept: "text/event-stream",
-    };
-    if (protocol === "anthropic") {
-      headers["x-api-key"] = provider.apiKey;
-      headers["anthropic-version"] = "2023-06-01";
-    } else {
-      headers.authorization = "Bearer " + provider.apiKey;
-    }
-
-    router.active++;
-    router.controllers.add(controller);
-    armTimeout(true);
-    res.on("close", () => {
-      if (!res.writableFinished) controller.abort();
-    });
-
-    const upstreamUrl = protocolEndpoint(provider, protocol);
-    failureLayer = 'network';
-    const upstreamResponse = await router.fetch(
-      upstreamUrl,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify(upstreamBody),
-        signal: controller.signal,
-        redirect: "error",
-        credentials: "omit",
-      },
-      provider.network,
-    );
-    armTimeout(true);
-    const response = metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true));
-    httpStatus = response.status;
-    failureLayer = 'upstream';
-    upstreamId = upstreamRequestId(response.headers, secrets);
-    if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
-
-    if (!response.ok) {
-      const sample = await forwardErrorBody(response, () => {}, secrets);
-      const summary = summarizeUpstreamError(sample, response.status, response.headers.get("content-type"), secrets);
-      upstreamFailure = summary.diagnostic;
-      throw Object.assign(Error(summary.message), { status: response.status, code: "upstream_http_error" });
-    }
-    failureLayer = 'stream';
-
-    const events = geminiEvents(response.body, protocol, model.model, controller.signal);
-    const payload = await geminiJSON(events);
-    const parts = payload.candidates?.[0]?.content?.parts || [];
-    const text = parts
-      .filter((p) => !p.thought && typeof p.text === "string")
-      .map((p) => p.text)
-      .join("");
-    const reasoning = parts
-      .filter((p) => p.thought && typeof p.text === "string")
-      .map((p) => p.text)
-      .join("");
-    const snap = metrics.snapshot();
-    const ms = Date.now() - began;
-
-    router.log({
-      time: new Date().toISOString(),
-      source: provider.name,
-      model: model.model,
-      status: response.status,
-      ms,
-      ok: true,
-      httpStatus,
-      httpOk: httpStatus >= 200 && httpStatus < 300,
-      taskOk: true,
-      requestId,
-      upstreamRequestId: upstreamId,
-      client: "antigravity",
-      operation: "mcp-ask",
-      protocol,
-      providerId: provider.id,
-      startedAt: new Date(began).toISOString(),
-      ...snap,
-    });
-
-    res.writeHead(200, { "content-type": "application/json", "x-ass-request-id": requestId });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        routeId,
-        provider: provider.name,
-        model: model.model,
-        protocol,
-        text,
-        ...(reasoning ? { reasoning } : {}),
-        finishReason: payload.candidates?.[0]?.finishReason || "STOP",
-        ms,
-        metrics: snap,
-      }),
-    );
-  } catch (error) {
-    if (controller.signal.reason?.name === "TimeoutError") error = controller.signal.reason;
-    const failure = upstreamFailure || metrics.taskFailure || requestFailure(error, { httpStatus, layer: failureLayer, signal: controller.signal });
-    const status = error.status || 502;
-    let message =
-      controller.signal.aborted && error.name !== "TimeoutError"
-        ? "请求已取消"
-        : error instanceof SyntaxError
-          ? "请求或上游流中的 JSON 数据无效"
-          : error.message;
-    message = redact(message, secrets);
-
-    router.log({
-      time: new Date().toISOString(),
-      source: resolved?.provider?.name || "Antigravity MCP",
-      model: resolved?.model?.model || "",
-      status,
-      ms: Date.now() - began,
-      ok: false,
-      httpStatus,
-      httpOk: httpStatus !== null && httpStatus >= 200 && httpStatus < 300,
-      taskOk: false,
-      error: failure.message, failure: failure.failure,
-      requestId,
-      upstreamRequestId: upstreamId,
-      client: "antigravity",
-      operation: "mcp-ask",
-      protocol: resolved?.model?.wireApi,
-      providerId: resolved?.provider?.id,
-      startedAt: new Date(began).toISOString(),
-      ...metrics.snapshot(),
-    });
-
-    if (!res.headersSent) {
-      res.writeHead(status, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: false, error: { message, code: error.code || "mcp_ask_error" } }));
-    }
-  } finally {
-    controller.abort();
-    clearTimeout(timer);
-    if (router.controllers.delete(controller)) router.active--;
-  }
+function handleMcpAsk(router, req, res) {
+  return runAgyUpstream(router, req, res, {
+    operation: "mcp-ask",
+    secrets: [router.clientToken].filter(Boolean),
+    async prepare() {
+      const body = await readJSON(req, 4 * 1024 * 1024);
+      const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+      if (!prompt) throw Object.assign(Error("prompt 不能为空"), { status: 400 });
+      if (prompt.length > MAX_ASK_PROMPT_CHARS) {
+        throw Object.assign(Error("prompt 超过最大长度限制（" + MAX_ASK_PROMPT_CHARS + " 字符）"), { status: 400 });
+      }
+      const system = typeof body?.system === "string" ? body.system.trim() : "";
+      const temperature = typeof body?.temperature === "number" && Number.isFinite(body.temperature) &&
+        body.temperature >= 0 && body.temperature <= 2 ? body.temperature : undefined;
+      const maxTokens = Number.isInteger(body?.max_tokens) && body.max_tokens > 0 ? Math.min(262144, body.max_tokens) : undefined;
+      const route = resolveDefaultOrRequestedModel(body?.model, router.getState("antigravity") || {});
+      return { ...route, upstreamBody: () => geminiRequest({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        generationConfig: {
+          ...(temperature !== undefined ? { temperature } : {}),
+          ...(maxTokens !== undefined ? { maxOutputTokens: maxTokens } : {}),
+        },
+      }, route.model, route.model.wireApi) };
+    },
+    async send({ route: { model, provider, routeId }, response, signal, requestId, metrics, began, log }) {
+      const protocol = model.wireApi;
+      const payload = await geminiJSON(geminiEvents(response.body, protocol, model.model, signal));
+      const candidate = payload.candidates?.[0], parts = candidate?.content?.parts || [];
+      let text = "", reasoning = "";
+      for (const { text: delta, thought } of parts) {
+        if (typeof delta !== "string") continue;
+        if (thought) reasoning += delta;
+        else text += delta;
+      }
+      const snap = metrics.snapshot(), ms = Date.now() - began;
+      log(response.status, null, ms, snap);
+      res.writeHead(200, { "content-type": "application/json", "x-ass-request-id": requestId });
+      res.end(JSON.stringify({ ok: true, routeId, provider: provider.name, model: model.model, protocol,
+        text, ...(reasoning ? { reasoning } : {}), finishReason: candidate?.finishReason || "STOP", ms, metrics: snap }));
+    },
+    formatError: (_status, message, code) => ({ ok: false, error: { message, code: code || "mcp_ask_error" } }),
+  });
 }
 
 async function handleMcpWorker(router, req, res, ctx) {

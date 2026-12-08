@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Modal } from "./editors.jsx";
+import { DialogButton, Modal } from "./editors.jsx";
 import { AlertTriangle, Download } from "./icons.jsx";
 import "./config-export.css";
 
@@ -31,8 +31,10 @@ export function ExportConfigDialog({ onClose }) {
     </div> : <p className="hint">默认移除密钥和额外请求头；导入后需重新填写。</p>}
     {error && <p className="error-box" role="alert">{error}</p>}
     <footer>
-      <button className="button" disabled={saving} onClick={onClose}>取消</button>
-      <button className="button primary" disabled={saving} onClick={save}><Download size={16} />{saving ? "正在保存…" : "选择保存位置"}</button>
+      <DialogButton disabled={saving} onClick={onClose}>取消</DialogButton>
+      <DialogButton primary busy={saving} onClick={save} icon={<Download size={16} />}>
+        {saving ? "正在保存…" : "选择保存位置"}
+      </DialogButton>
     </footer>
   </Modal>;
 }

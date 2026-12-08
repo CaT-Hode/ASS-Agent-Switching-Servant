@@ -12,7 +12,13 @@ import {
   RefreshCw,
   AlertTriangle,
 } from "./icons.jsx";
-import { Modal, ModelEditor, ProviderEditor } from "./editors.jsx";
+import { DialogButton, Modal, ProviderEditor } from "./editors.jsx";
+import { ModelEditor } from "./model-editor.jsx";
+import { GlassSearchField, GlassTextField } from "./glass-text-field.jsx";
+import { GlassSelect } from "./vendor/liquid-glass/glass-select";
+import { GlassFormSelect } from "./glass-form-select.jsx";
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./vendor/liquid-glass/glass-button-group";
+import "./liquid-glass.css";
 import { ActionMenu } from "./menus.jsx";
 import {
   modelKey,
@@ -35,6 +41,11 @@ const protocols = {
   "openai-chat": "Chat Completions",
   anthropic: "Anthropic Messages",
 };
+const sourceOptions = [
+  { value: "all", label: "全部来源" },
+  { value: "api", label: "API 供应商" },
+  { value: "native", label: "订阅 / 原生目录" },
+];
 const number = (value) =>
   value != null && value !== "" && Number.isFinite(Number(value))
     ? Number(value).toLocaleString("zh-CN")
@@ -52,7 +63,7 @@ function capabilityText(state, p, m) {
     parts.push("视觉" + (d.vision ? "声明支持" : "声明不支持"));
   return parts.join(" · ") || "工具 / 视觉未检测";
 }
-function ProviderActions({ p, act, busy, onSelect, onEdit }) {
+function ProviderActions({ p, act, busy, onSelect, onEdit, onRemove }) {
   return (
     <ActionMenu
       label={p.name + " 更多操作"}
@@ -61,7 +72,7 @@ function ProviderActions({ p, act, busy, onSelect, onEdit }) {
         onSelect && { label: p.nativeAccountId ? "查看账户" : "查看模型", icon: Layers, action: onSelect },
         !p.readOnly &&
           p.id !== "official" && {
-            label: "编辑供应商",
+            label: onSelect ? "编辑供应商" : "供应商设置",
             icon: Settings2,
             action: onEdit,
           },
@@ -88,8 +99,7 @@ function ProviderActions({ p, act, busy, onSelect, onEdit }) {
             label: "移除供应商",
             icon: Trash2,
             danger: true,
-            action: () =>
-              act("delete-provider", () => api.call("delete-provider", p.id)),
+            action: () => onRemove(p),
           },
       ]}
     />
@@ -102,6 +112,7 @@ function SourceCard({
   busy,
   onSelect,
   onEdit,
+  onRemove,
   buttonRef,
   draftCount,
   dragProps,
@@ -123,7 +134,8 @@ function SourceCard({
       aria-label={p.name + " 供应商"}
       data-provider-id={p.id}
       onClick={(event) => {
-        if (!event.target.closest("button, select, option, input, a"))
+        if (event.currentTarget.contains(event.target) &&
+            !event.target.closest("button, select, option, input, a, [role='menu']"))
           onSelect();
       }}
     >
@@ -174,7 +186,7 @@ function SourceCard({
         >
           <GripVertical size={17} />
         </button>
-        <ProviderActions {...{ p, act, busy, onSelect, onEdit }} />
+        <ProviderActions {...{ p, act, busy, onSelect, onEdit, onRemove }} />
       </header>
       {!accountInHeader && <div className="supplier-meta">
         <span>{p.nativeAccountId ? `${p.accountCount} 个账户` : `${p.models.length} 个模型`}</span>
@@ -201,7 +213,7 @@ function InlineModel({
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [deleting, setDeleting] = useState(null);
-  const deleteButton = useRef(null),
+  const modelActionsButton = useRef(null),
     deletePending = useRef(false);
   const value = draft?.value || model,
     dirty = !!draft,
@@ -278,7 +290,7 @@ function InlineModel({
       <div className="inline-model-fields">
         <label>
           模型 ID
-          <input
+          <GlassTextField
             aria-label={model.model + " 模型 ID"}
             required
             maxLength={250}
@@ -289,7 +301,7 @@ function InlineModel({
         </label>
         <label>
           显示名称
-          <input
+          <GlassTextField
             aria-label={model.model + " 显示名称"}
             required
             maxLength={250}
@@ -298,28 +310,23 @@ function InlineModel({
             disabled={disabled}
           />
         </label>
-        <label>
-          初始接口
-          <select
-            aria-label={model.model + " 接口类型"}
+        <div className="inline-model-field">
+          <span>初始接口</span>
+          <GlassFormSelect
+            label={model.model + " 接口类型"}
             title={
                 p.id === "official" ? "官方订阅接口固定为 Responses" : "未取得实测结果时的初始接口；注入时按模型检测结果自动选择"
             }
             value={value.wireApi}
-            onChange={(e) => update("wireApi", e.target.value)}
+            onValueChange={value => update("wireApi", value)}
             disabled={disabled}
-          >
-            {Object.entries(protocols)
+            options={Object.entries(protocols)
               .filter(
                 ([id]) => p.id !== "official" || id === "openai-responses",
               )
-              .map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-          </select>
-        </label>
+              .map(([value, label]) => ({ value, label }))}
+          />
+        </div>
         <label>
           上下文长度
           <input
@@ -339,21 +346,16 @@ function InlineModel({
             disabled={disabled}
           />
         </label>
-        <label>
-          默认思维强度
-          <select
-            aria-label={model.model + " 默认思维强度"}
+        <div className="inline-model-field">
+          <span>默认思维强度</span>
+          <GlassFormSelect
+            label={model.model + " 默认思维强度"}
             value={value.defaultEffort}
-            onChange={(e) => update("defaultEffort", e.target.value)}
+            onValueChange={effort => update("defaultEffort", effort)}
             disabled={disabled}
-          >
-            {value.efforts.map((e) => (
-              <option key={e} value={e}>
-                {e}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={value.efforts.map(value => ({ value, label: value }))}
+          />
+        </div>
       </div>
       <footer>
         <div className="inline-model-meta">
@@ -406,30 +408,19 @@ function InlineModel({
           ) : (
             <>
               <ModelCheckButton provider={p} {...{ model, state, act, busy }} />
-              <button
-                type="button"
-                className="model-icon"
-                aria-label={"模型详情 " + model.model}
-                title="模型详情"
-                onClick={onDetails}
+              <ActionMenu
+                compact
+                label={model.model + " 模型操作"}
+                triggerRef={modelActionsButton}
                 disabled={disabled}
-              >
-                <Settings2 size={17} />
-              </button>
-              <button
-                type="button"
-                ref={deleteButton}
-                className="model-icon delete-model"
-                aria-label={"删除模型 " + model.model}
-                title="删除模型"
-                onClick={() => {
-                  setError("");
-                  setDeleting(structuredClone(model));
-                }}
-                disabled={disabled}
-              >
-                <Trash2 size={17} />
-              </button>
+                items={[
+                  { label: "模型详情", icon: Settings2, action: onDetails },
+                  { label: "删除模型", icon: Trash2, danger: true, action: () => {
+                    setError("");
+                    setDeleting(structuredClone(model));
+                  } },
+                ]}
+              />
             </>
           )}
         </div>
@@ -438,7 +429,7 @@ function InlineModel({
         <Modal
           title="删除此模型？"
           className="model-delete-confirm"
-          anchorRef={deleteButton}
+          anchorRef={modelActionsButton}
           closeButton={false}
           dismissible={!saving}
           onClose={() => setDeleting(null)}
@@ -505,6 +496,7 @@ export function Providers({
     [modelSearch, setModelSearch] = useState(""),
     [editor, setEditor] = useState(null),
     [providerEditor, setProviderEditor] = useState(null),
+    [removeProvider, setRemoveProvider] = useState(null),
     [directory, setDirectory] = useState(null),
     [drafts, setDrafts] = useState({});
   const gallerySearch = useRef(null),
@@ -579,25 +571,22 @@ export function Providers({
     <>
       <section className="provider-gallery" aria-label="供应商卡片">
         <div className="inventory-toolbar page-action-bar">
-          <label className="search">
-            <Search size={16} />
-            <input
-              ref={gallerySearch}
-              aria-label="搜索供应商或模型"
-              placeholder="搜索供应商或模型"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          <select
-            aria-label="来源筛选"
+          <GlassSearchField
+            ref={gallerySearch}
+            className="inventory-search"
+            aria-label="搜索供应商或模型"
+            placeholder="搜索供应商或模型"
+            value={search}
+            onValueChange={setSearch}
+          />
+          <GlassSelect
+            className="ass-inline-glass-select"
+            label="来源筛选"
+            options={sourceOptions}
+            tempo="quick"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="all">全部来源</option>
-            <option value="api">API 供应商</option>
-            <option value="native">订阅 / 原生目录</option>
-          </select>
+            onValueChange={value => { if (value !== null) setFilter(value); }}
+          />
           <span>
             {all.reduce((n, p) => n + p.models.length, 0)} 个模型 · {all.length}{" "}
             个来源
@@ -632,6 +621,7 @@ export function Providers({
                 ).length
               }
               onEdit={() => setProviderEditor({ provider: source })}
+              onRemove={setRemoveProvider}
             />
           ))}
         </div>
@@ -649,6 +639,7 @@ export function Providers({
         <Modal
           title={p.name + " · 账户"}
           description="Antigravity 原生 OAuth"
+          animate={false}
           onClose={onBack}
           fallbackFocus={() => cardButtons.current.get(p.id) || gallerySearch.current}
         >
@@ -662,6 +653,7 @@ export function Providers({
           title={p.name + " · 模型"}
           description={p.baseUrl || p.catalogSource || "原生客户端目录"}
           className={"provider-model-dialog" + (sideOpen ? " side-open" : "")}
+          animate={false}
           onClose={onBack}
           fallbackFocus={() =>
             cardButtons.current.get(p.id) || gallerySearch.current
@@ -676,20 +668,8 @@ export function Providers({
                   : "已启用"}
             </span>
             {!p.readOnly && p.id !== "official" && (
-              <>
-                <button
-                  className="button"
-                  onClick={() => setProviderEditor({ provider: p })}
-                  disabled={!!busy}
-                >
-                  <Settings2 size={15} />
-                  供应商设置
-                </button>
-                <ProviderActions
-                  {...{ p, act, busy }}
-                  onEdit={() => setProviderEditor({ provider: p })}
-                />
-              </>
+              <ProviderActions {...{ p, act, busy }} onRemove={setRemoveProvider}
+                onEdit={() => setProviderEditor({ provider: p })} />
             )}
           </div>
           <section
@@ -706,16 +686,15 @@ export function Providers({
                   <p className="catalog-caption">{p.catalogSource}</p>
                 )}
               </div>
-              <div className="actions">
-                <label className="search">
-                  <Search size={15} />
-                  <input
-                    aria-label="搜索已配置模型"
-                    placeholder="搜索模型"
-                    value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
-                  />
-                </label>
+              <div className="actions model-glass-toolbar">
+                <GlassSearchField
+                  className="model-glass-search"
+                  aria-label="搜索已配置模型"
+                  clearLabel="清除模型搜索"
+                  placeholder="搜索模型"
+                  value={modelSearch}
+                  onValueChange={setModelSearch}
+                />
                 {p.readOnly && (
                   <button
                     className="button"
@@ -736,24 +715,26 @@ export function Providers({
                   </button>
                 )}
                 {!p.readOnly && (
-                  <>
-                    <button
-                      className="button"
+                  <GlassButtonGroup size="md" aria-label="模型操作" className="ass-glass-actions" material="clear" tint={0.12}>
+                    <GlassButtonGroupItem
                       onClick={() => setDirectory(p.id)}
                     >
                       <Search size={14} />
                       发现模型
-                    </button>
+                    </GlassButtonGroupItem>
                     {p.id !== "official" && (
-                      <button
-                        className="button primary"
-                        onClick={() => setEditor({ provider: p, model: null })}
-                      >
-                        <Plus size={14} />
-                        手动添加
-                      </button>
+                      <>
+                        <GlassButtonGroupSeparator />
+                        <GlassButtonGroupItem
+                          className="ass-glass-primary"
+                          onClick={() => setEditor({ provider: p, model: null })}
+                        >
+                          <Plus size={14} />
+                          手动添加
+                        </GlassButtonGroupItem>
+                      </>
                     )}
-                  </>
+                  </GlassButtonGroup>
                 )}
               </div>
             </div>
@@ -885,6 +866,22 @@ export function Providers({
           onClose={() => setProviderEditor(null)}
           onSave={(m) => api.call("save-provider", m)}
         />
+      )}
+      {removeProvider && (
+        <Modal title="移除此供应商和它的模型？" className="provider-remove-confirm"
+          dismissible={!busy} closeButton={false} onClose={() => setRemoveProvider(null)}
+          fallbackFocus={() => cardButtons.current.get(removeProvider.id) || gallerySearch.current}>
+          <p className="delete-target"><AlertTriangle size={17} aria-hidden="true" />{removeProvider.name}</p>
+          <p className="muted">已保存的 API Key 也将从本应用移除。</p>
+          <footer>
+            <DialogButton data-autofocus disabled={!!busy} onClick={() => setRemoveProvider(null)}>取消</DialogButton>
+            <DialogButton className="ass-glass-button danger" busy={busy === "delete-provider"}
+              onClick={async () => {
+                const result = await act("delete-provider", () => api.call("delete-provider", removeProvider.id, true));
+                if (result?.ok) setRemoveProvider(null);
+              }}>移除</DialogButton>
+          </footer>
+        </Modal>
       )}
     </>
   );

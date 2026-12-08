@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const { atomic } = require("./config.cjs");
 const { nativeProbe, modelKey, DIAGNOSTIC_TIMEOUT_MS } = require("./model-inspection.cjs");
 const { abortable } = require("./abortable.cjs");
+const { memoRead } = require("./read-scope.cjs");
 const ORDER = ["openai-responses", "anthropic", "openai-chat"];
 function identity(p, m) {
   return createHash("sha256").update(JSON.stringify([p.id, p.baseUrl, p.apiKey,
@@ -37,7 +38,7 @@ class ProtocolNegotiation {
   }
   get(p, m) {
     const r = this.records[modelKey(p.id, m.model)];
-    return r?.fingerprint === identity(p, m) ? r : null;
+    return r && r.fingerprint === memoRead(this, [p, m.model], () => identity(p, m)) ? r : null;
   }
   save() {
     if (this.error) throw Error(this.error);

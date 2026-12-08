@@ -15,7 +15,9 @@ execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
   { env: { ...process.env, ASS_INSTALLER_SOURCE: source, ASS_INSTALLER_PAYLOAD: payload }, windowsHide: true, stdio: 'inherit' });
 for (const name of ['install.ps1', 'uninstall.ps1']) fs.copyFileSync(path.join(__dirname, 'installer', name), path.join(stage, name));
 fs.copyFileSync(path.join(__dirname, 'windows-app-identity.ps1'), path.join(stage, 'identity.ps1'));
-fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ appId: 'local.ass.desktop', version, payloadSha256: hash(payload), asarSha256: hash(path.join(source, 'resources/app.asar')) }));
+const resourceFile = 'resources/ass-package.json';
+fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ appId: 'local.ass.desktop', version,
+  payloadSha256: hash(payload), resourceSha256: hash(path.join(source, resourceFile)) }));
 fs.writeFileSync(path.join(stage, 'setup.cmd'), '@echo off\r\ncd /d "%~dp0"\r\nif "%1"=="/quiet" set ASS_INSTALL_SILENT=1\r\npowershell.exe -NoProfile -Command "& ([ScriptBlock]::Create([IO.File]::ReadAllText(\'install.ps1\')))"\r\nexit /b %errorlevel%\r\n');
 const names = ['payload.zip', 'manifest.json', 'install.ps1', 'uninstall.ps1', 'identity.ps1', 'setup.cmd'];
 const sed = ['[Version]', 'Class=IEXPRESS', 'SEDVersion=3', '[Options]', 'PackagePurpose=InstallApp',
@@ -34,7 +36,7 @@ if (fs.existsSync(path.join(stage, 'setup.exe'))) fs.copyFileSync(path.join(stag
 if (result.status !== 0 || !fs.existsSync(output) || fs.statSync(output).size < 1024 ** 2 || fs.readFileSync(output).subarray(0, 2).toString() !== 'MZ')
   throw Error(`IExpress installer build failed (exit ${result.status}; ${result.error?.message || ''}); input retained at ` + stage);
 fs.writeFileSync(path.join(release, `ASS-v${version}-setup-SHA256.txt`), hash(output) + '  ' + path.basename(output) + '\n');
-const removedInstallers = pruneInstallerFiles(makeContext({ root }));
+const removedInstallers = process.argv.includes('--keep-previous') ? [] : pruneInstallerFiles(makeContext({ root }));
 console.log(JSON.stringify({ installer: output, bytes: fs.statSync(output).size, sha256: hash(output), removedInstallers }));
 if (!path.resolve(stage).startsWith(path.resolve(release) + path.sep + 'installer-')) throw Error('Unexpected build cleanup path');
 fs.rmSync(stage, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });

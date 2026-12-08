@@ -1,52 +1,93 @@
-import { usageModelName, CLIENT_NAMES } from './usage-view.mjs';
-import { isNativeObservation, known, requestOK, emptyStats, addRequestStats as add } from '../core/request-stats.mjs';
-export { known, requestOK, emptyStats };
-export const PROTOCOL_NAMES = { 'openai-responses': 'Responses', 'openai-chat': 'Chat Completions', anthropic: 'Messages', 'antigravity-native': '原生' };
-export const clientName = id => id === 'diagnostics' ? '连接测试' : CLIENT_NAMES[id] || '未记录';
-export const providerName = row => row.source || '未标注';
-export const requestKey = row => row.requestId || [row.time, row.model, row.source].join(':');
-export const phaseName = row => row.phase === 'streaming' ? '生成中' : row.phase === 'waiting-output' ? '等待首输出' : '等待上游';
-export const requestStatus = row => row.inProgress ? 'running' : isNativeObservation(row) ? 'observed' : requestOK(row) ? 'success' : 'failed';
-export const fmt = (value, digits = 0) => known(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—';
-export const seconds = value => known(value) ? (value / 1000).toFixed(2) + ' s' : '—';
-export const aggregateTps = stats => stats.visibleMs > 0 ? stats.visibleTokens * 1000 / stats.visibleMs : null;
-export const aggregateEndToEndTps = stats => stats.endToEndMs > 0 ? stats.endToEndOutput * 1000 / stats.endToEndMs : null;
-export const currentTps = stats => stats.running ? stats.liveTpsSamples ? stats.liveTps : null : aggregateTps(stats);
-export const cacheRate = stats => stats.cacheSamples && stats.cachedInput > 0 ? stats.cacheReadForRate / stats.cachedInput * 100 : null;
-export const meanTtft = stats => stats.ttftSamples ? stats.ttftTotal / stats.ttftSamples : null;
-export function monitorRows(rows, options, now = Date.now()) {
-  const since = options.range === 'hour' ? now - 3600000 : options.range === 'day' ? now - 86400000 : options.range === 'week' ? now - 7 * 86400000 : 0;
-  const query = (options.search || '').trim().toLowerCase();
-  return rows.filter(row => row.model && Date.parse(row.time) >= since && Date.parse(row.time) <= now &&
-    (options.diagnostics || row.client !== 'diagnostics') && row.operation !== 'count_tokens' &&
-    (options.provider === 'all' || providerName(row) === options.provider) &&
-    (options.client === 'all' || (row.client || 'unknown') === options.client) &&
-    (options.status === 'all' || requestStatus(row) === options.status) &&
-    (!query || [usageModelName(row.model, row.client), providerName(row), clientName(row.client), row.model, row.requestId, row.upstreamRequestId]
-      .some(value => value?.toLowerCase().includes(query))))
-    .sort((a, b) => Number(!!b.inProgress) - Number(!!a.inProgress) || Date.parse(b.time) - Date.parse(a.time));
-}
-export function summarizeRequests(rows, group = 'model') {
-  const total = emptyStats(), groups = new Map();
-  for (const row of rows) {
-    add(total, row);
-    const modelName = usageModelName(row.model, row.client);
-    const name = group === 'provider' ? providerName(row) : modelName;
-    if (!groups.has(name)) groups.set(name, { name, providers: new Set(), models: new Set(), ...emptyStats() });
-    const entry = groups.get(name); add(entry, row);
-    entry.providers.add(providerName(row)); entry.models.add(modelName);
+import { usageModelName } from '../core/model-name.mjs';
+import { known, emptyStats, requestRangeMs, addRequestStats as add } from '../core/request-stats.mjs';
+import { clientName, providerName, requestStatus } from '../core/request-monitor-view.mjs';
+export * from '../core/request-monitor-view.mjs';
+
+const STAT_KEYS = Object.keys(emptyStats());
+const STAT_COLUMNS = new Map(STAT_KEYS.map((key, index) => [key, index + 1]));
+const BOOLEAN_STATS = new Set(['liveEstimated', 'tpsEstimated']);
+const STATUS_CODES = new Map(['running', 'observed', 'success', 'failed'].map((status, index) => [status, index]));
+const ROW_FIELDS = 9;
+
+// Chromium owns date parsing and the model labels shared with the usage page.
+// Copy those once per snapshot, keeping request body and detail fields in JS.
+export function prepareMonitorRows(wasm, rows) {
+  if (!wasm) return null;
+  const fields = new Uint32Array(rows.length * ROW_FIELDS);
+  const numbers = new Float64Array(rows.length * (STAT_KEYS.length + 1));
+  const labels = [], labelIds = new Map(), displayModels = new Map();
+  const labelId = value => {
+    const existing = labelIds.get(value);
+    if (existing !== undefined) return existing;
+    const index = labels.length;
+    labels.push([value, value.toLowerCase()]);
+    labelIds.set(value, index);
+    return index;
+  };
+  let count = 0;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index], time = Date.parse(row.time);
+    if (!row.model || !Number.isFinite(time) || row.operation === 'count_tokens') continue;
+    const provider = providerName(row), client = row.client || 'unknown';
+    const requestId = row.requestId ?? '', upstreamId = row.upstreamRequestId ?? '';
+    if (typeof provider !== 'string' || typeof client !== 'string' || typeof row.model !== 'string' ||
+        typeof requestId !== 'string' || typeof upstreamId !== 'string') return null;
+    let models = displayModels.get(client);
+    if (!models) displayModels.set(client, models = new Map());
+    let model = models.get(row.model);
+    if (!model) models.set(row.model, model = usageModelName(row.model, row.client));
+    const field = count * ROW_FIELDS;
+    fields[field] = index;
+    fields[field + 1] = labelId(provider);
+    fields[field + 2] = labelId(model);
+    fields[field + 3] = labelId(client);
+    fields[field + 4] = labelId(clientName(row.client));
+    fields[field + 5] = labelId(row.model);
+    fields[field + 6] = labelId(requestId);
+    fields[field + 7] = labelId(upstreamId);
+    fields[field + 8] = STATUS_CODES.get(requestStatus(row));
+    const number = count * (STAT_KEYS.length + 1);
+    numbers[number] = time;
+    if (row.stats) {
+      for (const key in row.stats) {
+        if (!Object.hasOwn(row.stats, key)) continue;
+        const column = STAT_COLUMNS.get(key);
+        if (column === undefined) continue;
+        const value = row.stats[key];
+        if (BOOLEAN_STATS.has(key) ? value === true : known(value)) numbers[number + column] = +value;
+      }
+    } else {
+      const stats = emptyStats();
+      add(stats, row);
+      if (typeof stats.liveEstimated !== 'boolean') return null;
+      for (let i = 0; i < STAT_KEYS.length; i++) numbers[number + i + 1] = +stats[STAT_KEYS[i]];
+    }
+    count++;
   }
-  return { total, groups: [...groups.values()].sort((a, b) => b.calls - a.calls) };
+  return new wasm.MonitorRows(fields.subarray(0, count * ROW_FIELDS), numbers.subarray(0, count * (STAT_KEYS.length + 1)), labels);
 }
-export function requestTimeline(rows, range, now = Date.now()) {
-  const start = range === 'hour' ? now - 3600000 : range === 'day' ? now - 86400000 : range === 'week' ? now - 7 * 86400000 :
-    rows.reduce((start, row) => Math.min(start, Date.parse(row.time)), now - 3600000);
-  const step = (now - start) / 30 || 1;
-  const buckets = Array.from({ length: 30 }, (_, i) => ({ time: start + i * step, end: start + (i + 1) * step, ...emptyStats() }));
-  for (const row of rows) {
-    if (row.inProgress) continue;
-    const index = Math.max(0, Math.min(29, Math.floor((Date.parse(row.time) - start) / step)));
-    add(buckets[index], row);
+
+function unpackStats(values) {
+  const stats = {};
+  for (let i = 0; i < STAT_KEYS.length; i++) {
+    const key = STAT_KEYS[i];
+    stats[key] = BOOLEAN_STATS.has(key) ? values[i] === 1 : values[i];
   }
-  return buckets;
+  return stats;
+}
+
+export function rustMonitorView(wasm, details, archive, rows, options, group, now) {
+  if (!details || !archive) return null;
+  const filter = { provider: options.provider, client: options.client, status: options.status,
+    diagnostics: !!options.diagnostics, search: (options.search || '').trim().toLowerCase() };
+  const view = wasm.requestMonitorView(details, archive, filter, now, requestRangeMs(options.range), group === 'provider');
+  return {
+    rows: view.indices.map(index => rows[index]),
+    summary: {
+      total: unpackStats(view.total),
+      groups: view.groups.map(({ name, providers, models, stats }) =>
+        ({ name, providers: new Set(providers), models: new Set(models), ...unpackStats(stats) })),
+    },
+    buckets: view.buckets.map(({ time, end, stats }) => ({ time, end, ...unpackStats(stats) })),
+  };
 }

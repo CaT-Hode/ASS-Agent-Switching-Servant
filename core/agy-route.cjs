@@ -60,270 +60,108 @@ function matchGeminiSingleModelPath(pathname) {
   }
 }
 
-async function forwardAntigravity(router, req, res) {
-  const began = Date.now();
-  const controller = new AbortController();
+async function runAgyUpstream(router, req, res, { prepare, send, formatError, secrets, operation }) {
+  const began = Date.now(), requestId = crypto.randomUUID();
+  const controller = new AbortController(), { signal } = controller;
   const metrics = new RequestMetrics({ began });
-  const requestId = crypto.randomUUID();
-  const pathname = String(req.url || "").split("?")[0];
-  const openaiMode = isOpenAiChatPath(pathname) || isOpenAiModelsPath(pathname);
-  const formatError = (status, message, code) =>
-    openaiMode ? openaiError(status, message, code) : geminiError(status, message);
+  let timer, route, upstreamId, upstreamFailure;
+  let httpStatus = null, failureLayer = "local";
 
-  let timer;
-  const armTimeout = (idle = false) => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () =>
-        controller.abort(
-          Object.assign(
-            new Error(idle ? "上游连续 5 分钟未返回数据，请重试" : "上游请求超过 5 分钟，请重试"),
-            { name: "TimeoutError", code: idle ? "upstream_idle_timeout" : "upstream_timeout", status: 504 },
-          ),
-        ),
-      300000,
-    );
+  const armTimeout = () => {
+    if (timer) {
+      timer.refresh();
+      return;
+    }
+    timer = setTimeout(() => controller.abort(Object.assign(
+      Error("上游连续 5 分钟未返回数据，请重试"),
+      { name: "TimeoutError", code: "upstream_idle_timeout", status: 504 },
+    )), 300000);
   };
 
-  let route;
-  let httpStatus = null;
-  let upstreamId, upstreamFailure;
-  let failureLayer = 'local';
-  const credential = String(req.headers["x-goog-api-key"] || req.headers.authorization?.replace(/^Bearer\s+/i, "") || "");
-  const secrets = [credential, router.clientToken].filter(Boolean);
+  function log(status, problem, ms = Date.now() - began, snapshot = metrics.snapshot()) {
+    router.log({
+      time: new Date().toISOString(),
+      source: route?.provider.name || (operation ? "Antigravity MCP" : "Antigravity"),
+      model: route?.model.model || "",
+      status, ms, ok: !problem, httpStatus,
+      httpOk: httpStatus !== null && httpStatus >= 200 && httpStatus < 300,
+      taskOk: !problem,
+      ...(problem ? { error: problem.message, failure: problem.failure } : {}),
+      requestId, upstreamRequestId: upstreamId, client: "antigravity",
+      ...(operation ? { operation } : {}),
+      protocol: route?.model.wireApi,
+      providerId: route?.provider.id,
+      startedAt: new Date(began).toISOString(),
+      ...snapshot,
+    });
+  }
 
   try {
-    const state = router.getState("antigravity") || {};
-    const expectedToken = state.localToken || router.clientToken;
-    if (!authorized(credential, expectedToken)) {
-      throw Object.assign(Error("Antigravity 路由凭据无效，请从 ASS 重新启动 agy 模型终端"), { status: 401 });
-    }
-
-    // Dynamic model discovery endpoints for AGY_LLM_GATEWAY_WIRE_PROTOCOL=genai|openai
-    if (req.method === "GET") {
-      const catalog = agyGatewayModels(state.providers || [], state.capabilities || {}, state.defaultModel || null);
-      if (isGeminiModelsListPath(pathname)) {
-        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(JSON.stringify({ models: catalog.map(geminiModelEntry) }));
-        return;
-      }
-      if (isOpenAiModelsPath(pathname)) {
-        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(JSON.stringify({ object: "list", data: catalog.map(openaiModelEntry) }));
-        return;
-      }
-      const singleId = matchGeminiSingleModelPath(pathname);
-      if (singleId) {
-        const found = catalog.find((item) => item.id === singleId || item.baseRouteId === singleId);
-        if (!found) {
-          throw Object.assign(Error(`模型 ${singleId} 未启用或不存在`), { status: 404 });
-        }
-        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(JSON.stringify(geminiModelEntry(found)));
-        return;
-      }
-      throw Object.assign(Error("未知 Antigravity GET 路由"), { status: 404 });
-    }
-
-    if (req.method !== "POST") {
-      throw Object.assign(Error("仅支持 GET / POST"), { status: 405 });
-    }
-
-    const body = await readJSON(req);
-    const chatWire = isOpenAiChatPath(pathname);
-    route = chatWire ? { ...resolveAgyModel(body?.model, state), stream: body?.stream !== false } : resolveAgyRoute(req.url, state);
-    const { provider, model, stream } = route;
+    route = await prepare();
+    if (!route) return; // A discovery request already sent its model list.
+    const { provider, model, stream, passthrough } = route;
     const protocol = model.wireApi;
     secrets.push(provider.apiKey);
-
     const pending = router.requests.get(req);
-    router.monitorRequest(
-      req,
-      {
-        requestId,
-        model: model.model,
-        source: provider.name,
-        protocol,
-        providerId: provider.id,
-      },
-      metrics,
-    );
+    router.monitorRequest(req, {
+      requestId, model: model.model, source: provider.name, protocol, providerId: provider.id,
+      ...(operation ? { operation } : {}),
+    }, metrics);
 
-    const directChatPassthrough = chatWire && protocol === "openai-chat";
-    const upstreamBody = chatWire
-      ? chatUpstreamRequest(body, model, protocol, route.effort || null)
-      : geminiRequest(body, model, protocol, route.effort || null);
-
+    const body = route.upstreamBody();
     const headers = {
       ...provider.extraHeaders,
-      ...providerSessionHeaders(provider, req.headers),
+      ...(!operation ? providerSessionHeaders(provider, req.headers) : {}),
       "content-type": "application/json",
-      accept: directChatPassthrough && !stream ? "application/json" : "text/event-stream",
+      accept: passthrough && !stream ? "application/json" : "text/event-stream",
     };
     if (protocol === "anthropic") {
       headers["x-api-key"] = provider.apiKey;
       headers["anthropic-version"] = "2023-06-01";
-    } else {
-      headers.authorization = "Bearer " + provider.apiKey;
-    }
+    } else headers.authorization = "Bearer " + provider.apiKey;
 
     router.active++;
     router.controllers.add(controller);
-    armTimeout(true);
+    armTimeout();
     res.on("close", () => {
       if (!res.writableFinished) controller.abort();
     });
 
-    const upstreamUrl = protocolEndpoint(provider, protocol);
-    failureLayer = 'network';
-    const upstreamResponse = await router.fetch(
-      upstreamUrl,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify(upstreamBody),
-        signal: controller.signal,
-        redirect: "error",
-        credentials: "omit",
-      },
-      provider.network,
-    );
-    armTimeout(true);
-    const response = metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true));
+    const url = protocolEndpoint(provider, protocol);
+    failureLayer = "network";
+    const upstream = await router.fetch(url, {
+      method: "POST", headers, body: JSON.stringify(body), signal, redirect: "error", credentials: "omit",
+    }, provider.network);
+    armTimeout();
+    const response = metrics.observe(upstream, signal, armTimeout);
     httpStatus = response.status;
-    failureLayer = 'upstream';
+    failureLayer = "upstream";
     upstreamId = upstreamRequestId(response.headers, secrets);
     if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
-
     if (!response.ok) {
       const sample = await forwardErrorBody(response, () => {}, secrets);
       const summary = summarizeUpstreamError(sample, response.status, response.headers.get("content-type"), secrets);
       upstreamFailure = summary.diagnostic;
       throw Object.assign(Error(summary.message), { status: response.status, code: "upstream_http_error" });
     }
-    if (stream || !directChatPassthrough) failureLayer = 'stream';
-
-    if (directChatPassthrough) {
-      const contentType = response.headers.get("content-type") || (stream ? "text/event-stream" : "application/json");
-      res.writeHead(200, {
-        "content-type": contentType,
-        ...(stream ? { "cache-control": "no-cache" } : {}),
-        "x-ass-provider": provider.id,
-        "x-ass-request-id": requestId,
-      });
-      if (stream) res.flushHeaders();
-      if (response.body) {
-        for await (const chunk of response.body) {
-          await write(res, chunk);
-        }
-      }
-    } else if (chatWire) {
-      const events = chatCompletionEvents(response.body, protocol, model.model, controller.signal);
-      if (stream) {
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          "x-ass-provider": provider.id,
-          "x-ass-request-id": requestId,
-        });
-        res.flushHeaders();
-        for await (const chunk of events) {
-          await write(res, `data: ${JSON.stringify(chunk)}\n\n`);
-        }
-        await write(res, "data: [DONE]\n\n");
-      } else {
-        const payload = await chatCompletionJSON(events);
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "x-ass-provider": provider.id,
-          "x-ass-request-id": requestId,
-        });
-        await write(res, JSON.stringify(payload));
-      }
-    } else {
-      const events = geminiEvents(response.body, protocol, model.model, controller.signal);
-      if (stream) {
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          "x-ass-provider": provider.id,
-          "x-ass-request-id": requestId,
-        });
-        res.flushHeaders();
-        for await (const chunk of events) {
-          await write(res, `data: ${JSON.stringify(chunk)}\n\n`);
-        }
-      } else {
-        const payload = await geminiJSON(events);
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "x-ass-provider": provider.id,
-          "x-ass-request-id": requestId,
-        });
-        await write(res, JSON.stringify(payload));
-      }
-    }
-    res.end();
-
-    const taskFailure = metrics.taskFailure;
-    router.log({
-      time: new Date().toISOString(),
-      source: provider.name,
-      model: model.model,
-      status: response.status,
-      ms: Date.now() - began,
-      ok: !taskFailure,
-      httpStatus,
-      httpOk: httpStatus >= 200 && httpStatus < 300,
-      taskOk: !taskFailure,
-      ...(taskFailure ? { error: taskFailure.message, failure: taskFailure.failure } : {}),
-      requestId,
-      upstreamRequestId: upstreamId,
-      client: "antigravity",
-      protocol,
-      providerId: provider.id,
-      startedAt: new Date(began).toISOString(),
-      ...metrics.snapshot(),
-    });
+    if (stream || !passthrough) failureLayer = "stream";
+    await send({ route, response, signal, requestId, metrics, began, log });
   } catch (error) {
-    if (controller.signal.reason?.name === "TimeoutError") error = controller.signal.reason;
-    const failure = upstreamFailure || metrics.taskFailure || requestFailure(error, { httpStatus, layer: failureLayer, signal: controller.signal });
+    if (signal.reason?.name === "TimeoutError") error = signal.reason;
+    const problem = upstreamFailure || metrics.taskFailure || requestFailure(error, { httpStatus, layer: failureLayer, signal });
     const status = error.status || 502;
-    let message =
-      controller.signal.aborted && error.name !== "TimeoutError"
-        ? "请求已取消"
-        : error instanceof SyntaxError
-          ? "请求或上游流中的 JSON 数据无效"
-          : error.message;
-    message = redact(message, secrets);
+    const message = redact(signal.aborted && error.name !== "TimeoutError" ? "请求已取消"
+      : error instanceof SyntaxError ? "请求或上游流中的 JSON 数据无效" : error.message, secrets);
 
+    if (operation) log(status, problem);
     if (!res.headersSent) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(formatError(status, message, error.code)));
-    } else if (!res.destroyed && !res.writableEnded) {
-      res.write(`data: ${JSON.stringify(formatError(status, message, error.code))}\n\n`);
+    } else if (!operation && !res.destroyed && !res.writableEnded) {
+      res.write("data: " + JSON.stringify(formatError(status, message, error.code)) + "\n\n");
       res.end();
     }
-
-    router.log({
-      time: new Date().toISOString(),
-      source: route?.provider?.name || "Antigravity",
-      model: route?.model?.model || "",
-      status,
-      ms: Date.now() - began,
-      ok: false,
-      httpStatus,
-      httpOk: httpStatus !== null && httpStatus >= 200 && httpStatus < 300,
-      taskOk: false,
-      error: failure.message, failure: failure.failure,
-      requestId,
-      upstreamRequestId: upstreamId,
-      client: "antigravity",
-      protocol: route?.model?.wireApi,
-      providerId: route?.provider?.id,
-      startedAt: new Date(began).toISOString(),
-      ...metrics.snapshot(),
-    });
+    if (!operation) log(status, problem);
   } finally {
     controller.abort();
     clearTimeout(timer);
@@ -331,4 +169,75 @@ async function forwardAntigravity(router, req, res) {
   }
 }
 
-module.exports = { forwardAntigravity };
+async function prepareAntigravity(router, req, res, pathname, credential) {
+  const state = router.getState("antigravity") || {};
+  if (!authorized(credential, state.localToken || router.clientToken)) {
+    throw Object.assign(Error("Antigravity 路由凭据无效，请从 ASS 重新启动 agy 模型终端"), { status: 401 });
+  }
+  if (req.method === "GET") {
+    const catalog = agyGatewayModels(state.providers || [], state.capabilities || {}, state.defaultModel || null);
+    let payload;
+    if (isGeminiModelsListPath(pathname)) payload = { models: catalog.map(geminiModelEntry) };
+    else if (isOpenAiModelsPath(pathname)) payload = { object: "list", data: catalog.map(openaiModelEntry) };
+    else {
+      const singleId = matchGeminiSingleModelPath(pathname);
+      if (!singleId) throw Object.assign(Error("未知 Antigravity GET 路由"), { status: 404 });
+      const item = catalog.find(({ id, baseRouteId }) => id === singleId || baseRouteId === singleId);
+      if (!item) throw Object.assign(Error("模型 " + singleId + " 未启用或不存在"), { status: 404 });
+      payload = geminiModelEntry(item);
+    }
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify(payload));
+    return null;
+  }
+  if (req.method !== "POST") throw Object.assign(Error("仅支持 GET / POST"), { status: 405 });
+
+  const body = await readJSON(req);
+  const chatWire = isOpenAiChatPath(pathname);
+  const route = chatWire
+    ? { ...resolveAgyModel(body?.model, state), stream: body?.stream !== false }
+    : resolveAgyRoute(req.url, state);
+  const { model, effort } = route, protocol = model.wireApi;
+  return { ...route, chatWire, passthrough: chatWire && protocol === "openai-chat",
+    upstreamBody: () => (chatWire ? chatUpstreamRequest : geminiRequest)(body, model, protocol, effort || null) };
+}
+
+async function sendAntigravity(res, { route, response, signal, requestId, metrics, log }) {
+  const { provider, model, stream, chatWire, passthrough } = route;
+  const format = stream ? "text/event-stream" : "application/json";
+  const headers = {
+    "content-type": (passthrough && response.headers.get("content-type")) || format,
+    ...(stream ? { "cache-control": "no-cache" } : {}),
+    "x-ass-provider": provider.id, "x-ass-request-id": requestId,
+  };
+  const events = passthrough ? response.body : (chatWire ? chatCompletionEvents : geminiEvents)(
+    response.body, model.wireApi, model.model, signal,
+  );
+  if (passthrough || stream) {
+    res.writeHead(200, headers);
+    if (stream) res.flushHeaders();
+    if (events) for await (const chunk of events) await write(res, passthrough ? chunk : "data: " + JSON.stringify(chunk) + "\n\n");
+    if (chatWire && !passthrough) await write(res, "data: [DONE]\n\n");
+  } else {
+    const payload = await (chatWire ? chatCompletionJSON : geminiJSON)(events);
+    res.writeHead(200, headers);
+    await write(res, JSON.stringify(payload));
+  }
+  res.end();
+  log(response.status, metrics.taskFailure);
+}
+
+function forwardAntigravity(router, req, res) {
+  const pathname = String(req.url || "").split("?")[0];
+  const openaiMode = isOpenAiChatPath(pathname) || isOpenAiModelsPath(pathname);
+  const credential = String(req.headers["x-goog-api-key"] || req.headers.authorization?.replace(/^Bearer\s+/i, "") || "");
+  return runAgyUpstream(router, req, res, {
+    secrets: [credential, router.clientToken].filter(Boolean),
+    prepare: () => prepareAntigravity(router, req, res, pathname, credential),
+    send: (context) => sendAntigravity(res, context),
+    formatError: (status, message, code) =>
+      openaiMode ? openaiError(status, message, code) : geminiError(status, message),
+  });
+}
+
+module.exports = { forwardAntigravity, runAgyUpstream };

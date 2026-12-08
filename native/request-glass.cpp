@@ -1,4 +1,7 @@
+#ifdef ASS_GLASS_NODE
 #include <node_api.h>
+#endif
+#include "request-glass.h"
 #include "desktop-glass/DesktopGlass.h"
 #include <dwmapi.h>
 #include <roapi.h>
@@ -6,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <atomic>
 #include <condition_variable>
@@ -28,7 +32,7 @@ constexpr int cursorSettleMs=16,wgcSettleMs=45,dxgiIdleIntervalMs=16,wgcIdleInte
 // with room for spring overshoot. A slider step must not recreate capture.
 constexpr float maxWidgetWidthDip=588.f,maxWidgetHeightDip=436.f;
 
-// Shared state between Electron UI thread (options/drag/rebind) and dedicated glassThread.
+// Shared state between the host UI thread and the dedicated glass worker.
 std::mutex stateMutex;
 float radius=48,inset=6,targetWidth=0,targetHeight=0,heatHeight=43;
 float bezelWidth=18,distortion=40;
@@ -55,7 +59,7 @@ std::atomic<HRESULT> workerError{S_OK};
 std::atomic<int> reportedPacerMs{wgcIdleIntervalMs};
 std::atomic<ULONGLONG> lastPresentedTick{0};
 
-// Single dedicated native glass worker thread: runs completely off Electron's UI thread
+// Single dedicated native glass worker thread: runs completely off the host UI thread
 // when stationary (0 PostMessage to UI thread, 0 interference with 1s content updates).
 std::thread glassThread;
 HANDLE wakeEvent=nullptr,waitTimer=nullptr;
@@ -440,68 +444,56 @@ LRESULT CALLBACK WakeProc(HWND window,UINT message,WPARAM wp,LPARAM lp){
     return DefWindowProcW(window,message,wp,lp);
 }
 
-napi_value Undefined(napi_env env){napi_value v;napi_get_undefined(env,&v);return v;}
-double Number(napi_env env,napi_value object,const char* name,double fallback){
-    napi_value v;double value;bool present=false;napi_has_named_property(env,object,name,&present);
-    return present&&napi_get_named_property(env,object,name,&v)==napi_ok&&napi_get_value_double(env,v,&value)==napi_ok&&std::isfinite(value)?value:fallback;
-}
-void Put(napi_env env,napi_value o,const char* key,double value){napi_value v;napi_create_double(env,value,&v);napi_set_named_property(env,o,key,v);}
-
-napi_value Options(napi_env env,napi_callback_info info){
-    size_t n=1;napi_value args[1];napi_get_cb_info(env,info,&n,args,nullptr,nullptr);
-    if(n){
-        bool wake=false;
-        {
-            std::lock_guard guard(stateMutex);
-            float prevHeight=targetHeight,prevWidth=targetWidth;
-            float prevRadius=radius,prevBezel=bezelWidth,prevDistortion=distortion;
-            int prevRows=requestRows;
-            radius=float(std::clamp(Number(env,args[0],"radius",radius),8.,48.));
-            bezelWidth=float(std::clamp(Number(env,args[0],"bezelWidth",bezelWidth),6.,64.));
-            distortion=float(std::clamp(Number(env,args[0],"distortion",distortion),0.,100.));
-            inset=float(Number(env,args[0],"inset",inset));
-            targetWidth=float(Number(env,args[0],"width",targetWidth));
-            targetHeight=float(Number(env,args[0],"height",targetHeight));
-            requestRows=int(std::clamp(Number(env,args[0],"rows",requestRows),0.,8.));
-            // Hidden heatmap height is zero; the widest configured window has 90.2 DIP of heat cells.
-            heatHeight=float(std::clamp(Number(env,args[0],"heatHeight",heatHeight),0.,96.));
-            summaryHeight=float(std::clamp(Number(env,args[0],"summaryHeight",0.),0.,32.));
-            quotaHeight=float(std::clamp(Number(env,args[0],"quotaHeight",0.),0.,56.));
-            rowHeight=float(std::clamp(Number(env,args[0],"rowHeight",rowHeight),20.,36.));
-            contentInset=float(std::clamp(Number(env,args[0],"contentInset",contentInset),4.,24.));
-            sectionGap=float(std::clamp(Number(env,args[0],"sectionGap",sectionGap),0.,12.));
-            heatBottom=float(std::clamp(Number(env,args[0],"heatBottom",heatBottom),4.,24.));
-            reduced=Number(env,args[0],"reducedMotion",reduced?1:0)!=0;
-            float deltaH=targetHeight-prevHeight;
-            if(owner&&prevHeight>0&&std::abs(deltaH)>=1.f){
-                if(!reduced){
-                    float mag=std::clamp(std::abs(deltaH)/27.f,.5f,2.2f);
-                    jellyPressureVel+=(deltaH>0?-5.8f:5.2f)*mag;
-                }
-                wake=true;
-            }else if(owner&&(requestRows!=prevRows||(prevWidth>0&&std::abs(targetWidth-prevWidth)>=1.f)||
-                radius!=prevRadius||bezelWidth!=prevBezel||distortion!=prevDistortion)){
-                wake=true;
+void ApplyOptions(const RG_OptionsData& options){
+    const auto number=[](double value,double fallback){return std::isfinite(value)?value:fallback;};
+    bool wake=false;
+    {
+        std::lock_guard guard(stateMutex);
+        float prevHeight=targetHeight,prevWidth=targetWidth;
+        float prevRadius=radius,prevBezel=bezelWidth,prevDistortion=distortion;
+        int prevRows=requestRows;
+        radius=float(std::clamp(number(options.radius,radius),8.,48.));
+        bezelWidth=float(std::clamp(number(options.bezel_width,bezelWidth),6.,64.));
+        distortion=float(std::clamp(number(options.distortion,distortion),0.,100.));
+        inset=float(number(options.inset,inset));
+        targetWidth=float(number(options.width,targetWidth));
+        targetHeight=float(number(options.height,targetHeight));
+        requestRows=int(std::clamp(number(options.rows,requestRows),0.,8.));
+        // Hidden heatmap height is zero; the widest configured window has 90.2 DIP of heat cells.
+        heatHeight=float(std::clamp(number(options.heat_height,heatHeight),0.,96.));
+        summaryHeight=float(std::clamp(number(options.summary_height,0.),0.,32.));
+        quotaHeight=float(std::clamp(number(options.quota_height,0.),0.,56.));
+        rowHeight=float(std::clamp(number(options.row_height,rowHeight),20.,36.));
+        contentInset=float(std::clamp(number(options.content_inset,contentInset),4.,24.));
+        sectionGap=float(std::clamp(number(options.section_gap,sectionGap),0.,12.));
+        heatBottom=float(std::clamp(number(options.heat_bottom,heatBottom),4.,24.));
+        reduced=number(options.reduced_motion,reduced?1:0)!=0;
+        float deltaH=targetHeight-prevHeight;
+        if(owner&&prevHeight>0&&std::abs(deltaH)>=1.f){
+            if(!reduced){
+                float mag=std::clamp(std::abs(deltaH)/27.f,.5f,2.2f);
+                jellyPressureVel+=(deltaH>0?-5.8f:5.2f)*mag;
             }
+            wake=true;
+        }else if(owner&&(requestRows!=prevRows||(prevWidth>0&&std::abs(targetWidth-prevWidth)>=1.f)||
+            radius!=prevRadius||bezelWidth!=prevBezel||distortion!=prevDistortion)){
+            wake=true;
         }
-        if(wake)SignalWorker();
     }
-    return Undefined(env);
+    if(wake)SignalWorker();
 }
 
-napi_value Start(napi_env env,napi_callback_info info){
+RG_StartResult Attach(HWND window){
     DpiScope dpiContext;
-    size_t n=1;napi_value args[1];napi_get_cb_info(env,info,&n,args,nullptr,nullptr);void* bytes=nullptr;size_t size=0;
-    if(!n||napi_get_buffer_info(env,args[0],&bytes,&size)!=napi_ok||size<sizeof(HWND)){napi_throw_error(env,nullptr,"Invalid widget window handle");return nullptr;}
-    Stop();std::memcpy(&owner,bytes,sizeof(HWND));
+    Stop();owner=window;
     if(!IsWindow(owner)||GetWindowThreadProcessId(owner,nullptr)!=GetCurrentThreadId()){
-        owner=nullptr;napi_throw_error(env,nullptr,"Glass must attach on the widget UI thread");return nullptr;}
-    HRESULT hr=DG_ExcludeWindowFromCapture(owner);if(FAILED(hr)){owner=nullptr;napi_throw_error(env,nullptr,"Could not exclude widget from desktop capture");return nullptr;}
+        owner=nullptr;return RG_WRONG_WINDOW_THREAD;}
+    HRESULT hr=DG_ExcludeWindowFromCapture(owner);if(FAILED(hr)){owner=nullptr;return RG_CAPTURE_EXCLUSION_FAILED;}
     int corners=1;DwmSetWindowAttribute(owner,33,&corners,sizeof(corners));
     WNDCLASSW wc{};wc.lpfnWndProc=WakeProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"ASSGlassFrameReady";
-    if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){Stop();napi_throw_error(env,nullptr,"Glass wake window registration failed");return nullptr;}
+    if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){Stop();return RG_WAKE_CLASS_FAILED;}
     wakeWindow=CreateWindowExW(0,wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
-    if(!wakeWindow){Stop();napi_throw_error(env,nullptr,"Glass wake window creation failed");return nullptr;}
+    if(!wakeWindow){Stop();return RG_WAKE_WINDOW_FAILED;}
     BOOL animations=TRUE;if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0))reduced=!animations;
     RECT client{};GetClientRect(owner,&client);float dpi=GetDpiForWindow(owner)/96.f;if(dpi<=0)dpi=1.f;
     POINT origin{};ClientToScreen(owner,&origin);
@@ -522,15 +514,13 @@ napi_value Start(napi_env env,napi_callback_info info){
     }
     failure=S_OK;
     RebindGlass();
-    return Undefined(env);
+    return RG_STARTED;
 }
 
-napi_value End(napi_env env,napi_callback_info){Stop();return Undefined(env);}
-
-napi_value Drag(napi_env env,napi_callback_info){
+void BeginDrag(){
     DpiScope dpiContext;
 #ifdef ASS_GLASS_REVIEW
-    if(frozen)return Undefined(env);
+    if(frozen)return;
 #endif
     if(owner&&(GetAsyncKeyState(VK_LBUTTON)&0x8000)){
         POINT cursor{},origin{};GetCursorPos(&cursor);ClientToScreen(owner,&origin);float dpi=GetDpiForWindow(owner)/96.f;if(dpi<=0)dpi=1.f;
@@ -542,10 +532,9 @@ napi_value Drag(napi_env env,napi_callback_info){
         }
         SignalWorker();
     }
-    return Undefined(env);
 }
 
-napi_value EndDrag(napi_env env,napi_callback_info){
+void FinishDrag(){
     bool wake=false;
     {
         std::lock_guard guard(stateMutex);
@@ -557,32 +546,91 @@ napi_value EndDrag(napi_env env,napi_callback_info){
         pressTarget=0.f;
     }
     if(wake)SignalWorker();
-    return Undefined(env);
 }
 
-napi_value Stats(napi_env env,napi_callback_info){
+RG_StatsData ReadStats(){
     DpiScope dpiContext;
     if(glass)DG_TryGetStats(glass,&cachedStats);
     DG_Stats s=cachedStats;
-    uint64_t localCreates=0,localMoves=0;bool localDragging=false;int localAnchorBottom=0;
-    {
-        std::lock_guard guard(stateMutex);
-        localCreates=creates;localMoves=moves;localDragging=dragging;localAnchorBottom=anchorBottom;
+    std::lock_guard guard(stateMutex);
+    return {
+        s.submitted,s.presented,s.captured,s.probe_readback_bytes,
+        creates,moves,s.light_history_resets,
+        s.capture_ms,s.gpu_ms,s.render_to_present_ms,s.source_age_ms,(s.probe_luminance[0]+s.probe_luminance[1]+s.probe_luminance[2])/3.,
+        s.backend,static_cast<uint32_t>(failure),static_cast<uint32_t>(s.last_capture_error),dragging?1u:0u,
+        s.presented_x_px,s.presented_y_px,s.presented_width_px,s.presented_height_px,reportedPacerMs.load(std::memory_order_relaxed)
+    };
+}
+}
+
+#ifdef ASS_GLASS_HOST_EXPORTS
+int32_t __cdecl RG_Start(void* hwnd){return Attach(static_cast<HWND>(hwnd));}
+void __cdecl RG_Stop(void){Stop();}
+void __cdecl RG_Options(const RG_OptionsData* options){if(options)ApplyOptions(*options);}
+void __cdecl RG_Drag(void){BeginDrag();}
+void __cdecl RG_EndDrag(void){FinishDrag();}
+void __cdecl RG_Stats(RG_StatsData* stats){if(stats)*stats=ReadStats();}
+#endif
+
+#ifdef ASS_GLASS_NODE
+namespace {
+napi_value Undefined(napi_env env){napi_value v;napi_get_undefined(env,&v);return v;}
+double Number(napi_env env,napi_value object,const char* name){
+    napi_value v;double value;
+    return napi_get_named_property(env,object,name,&v)==napi_ok&&napi_get_value_double(env,v,&value)==napi_ok
+        ?value:std::numeric_limits<double>::quiet_NaN();
+}
+void Put(napi_env env,napi_value o,const char* key,double value){napi_value v;napi_create_double(env,value,&v);napi_set_named_property(env,o,key,v);}
+
+napi_value Options(napi_env env,napi_callback_info info){
+    size_t n=1;napi_value args[1];napi_get_cb_info(env,info,&n,args,nullptr,nullptr);
+    if(n){
+        const auto get=[&](const char* name){return Number(env,args[0],name);};
+        ApplyOptions({get("radius"),get("bezelWidth"),get("distortion"),get("inset"),get("width"),get("height"),get("rows"),
+            get("heatHeight"),get("summaryHeight"),get("quotaHeight"),get("rowHeight"),get("contentInset"),get("sectionGap"),get("heatBottom"),get("reducedMotion")});
     }
+    return Undefined(env);
+}
+
+napi_value Start(napi_env env,napi_callback_info info){
+    size_t n=1;napi_value args[1];napi_get_cb_info(env,info,&n,args,nullptr,nullptr);void* bytes=nullptr;size_t size=0;
+    if(!n||napi_get_buffer_info(env,args[0],&bytes,&size)!=napi_ok||size<sizeof(HWND)){napi_throw_error(env,nullptr,"Invalid widget window handle");return nullptr;}
+    HWND window=nullptr;std::memcpy(&window,bytes,sizeof(window));
+    const auto status=Attach(window);
+    if(status==RG_STARTED)return Undefined(env);
+    const char* message="";
+    switch(status){
+        case RG_WRONG_WINDOW_THREAD:message="Glass must attach on the widget UI thread";break;
+        case RG_CAPTURE_EXCLUSION_FAILED:message="Could not exclude widget from desktop capture";break;
+        case RG_WAKE_CLASS_FAILED:message="Glass wake window registration failed";break;
+        case RG_WAKE_WINDOW_FAILED:message="Glass wake window creation failed";break;
+        default:message="Glass startup failed";break;
+    }
+    napi_throw_error(env,nullptr,message);return nullptr;
+}
+napi_value End(napi_env env,napi_callback_info){Stop();return Undefined(env);}
+napi_value Drag(napi_env env,napi_callback_info){BeginDrag();return Undefined(env);}
+napi_value EndDrag(napi_env env,napi_callback_info){FinishDrag();return Undefined(env);}
+
+napi_value Stats(napi_env env,napi_callback_info){
+    const RG_StatsData s=ReadStats();
     napi_value result;napi_create_object(env,&result);
     Put(env,result,"submitted",double(s.submitted));Put(env,result,"presented",double(s.presented));Put(env,result,"captured",double(s.captured));
-    Put(env,result,"backend",s.backend);Put(env,result,"error",static_cast<unsigned long>(failure));
-    Put(env,result,"lastCaptureError",static_cast<unsigned long>(s.last_capture_error));
-    Put(env,result,"captureMs",s.capture_ms);Put(env,result,"gpuMs",s.gpu_ms);Put(env,result,"readbackBytes",double(s.probe_readback_bytes));
+    Put(env,result,"backend",s.backend);Put(env,result,"error",s.error);
+    Put(env,result,"lastCaptureError",s.last_capture_error);
+    Put(env,result,"captureMs",s.capture_ms);Put(env,result,"gpuMs",s.gpu_ms);Put(env,result,"readbackBytes",double(s.readback_bytes));
     Put(env,result,"renderToPresentMs",s.render_to_present_ms);Put(env,result,"sourceAgeMs",s.source_age_ms);
-    Put(env,result,"luminance",(s.probe_luminance[0]+s.probe_luminance[1]+s.probe_luminance[2])/3.);
-    Put(env,result,"creates",double(localCreates));Put(env,result,"moves",double(localMoves));
-    Put(env,result,"dragging",localDragging?1:0);
-    Put(env,result,"x",s.presented_x_px);Put(env,result,"y",s.presented_y_px);
-    Put(env,result,"width",s.presented_width_px);Put(env,result,"height",s.presented_height_px);
+    Put(env,result,"luminance",s.luminance);
+    Put(env,result,"creates",double(s.creates));Put(env,result,"moves",double(s.moves));
+    Put(env,result,"dragging",s.dragging);
+    Put(env,result,"x",s.x);Put(env,result,"y",s.y);
+    Put(env,result,"width",s.width);Put(env,result,"height",s.height);
     Put(env,result,"lightHistoryResets",double(s.light_history_resets));
-    Put(env,result,"pacerMs",double(reportedPacerMs.load(std::memory_order_relaxed)));
+    Put(env,result,"pacerMs",s.pacer_ms);
 #ifdef ASS_GLASS_REVIEW
+    DpiScope dpiContext;
+    int localAnchorBottom=0;
+    {std::lock_guard guard(stateMutex);localAnchorBottom=anchorBottom;}
     if(owner){POINT origin{};RECT client{},surface{};ClientToScreen(owner,&origin);GetClientRect(owner,&client);
         int pad=int(std::lround(inset*GetDpiForWindow(owner)/96.f));
         Put(env,result,"ownerX",origin.x+pad);Put(env,result,"ownerY",origin.y+pad);
@@ -650,3 +698,4 @@ NAPI_MODULE_INIT(){
 #endif
     return exports;
 }
+#endif

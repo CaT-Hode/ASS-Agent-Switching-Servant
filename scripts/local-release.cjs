@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 
 const ROOT = path.resolve(__dirname, "..");
 const APP_NAME = "ASS";
@@ -121,6 +122,26 @@ function packageTree(ctx, packageDir, pruning = false) {
 }
 function validatePackage(ctx, packageDir, expectedVersion = ctx.version) {
   assertPackageDirectory(ctx, packageDir);
+  const portableManifest = path.join(packageDir, "resources", "ass-package.json");
+  if (exists(portableManifest, ctx.fsApi)) {
+    assertPlainPath(ctx, portableManifest);
+    const metadata = JSON.parse(ctx.fsApi.readFileSync(portableManifest, "utf8"));
+    if (!["rust-native", "rust-webview"].includes(metadata.type) || metadata.name !== ctx.packageName || metadata.version !== expectedVersion)
+      throw Error(`untrusted ASS build metadata at ${packageDir}`);
+    for (const required of ["ASS.exe", "resources/ass.ico", "resources/node.exe", "resources/backend.cjs",
+      "resources/desktop/main.cjs", "resources/desktop-glass/DesktopGlass.dll", "resources/desktop-glass/RequestGlassHost.dll"]) {
+      if (!metadata.files?.[required]) throw Error(`incomplete ASS build at ${packageDir}; missing ${required}`);
+    }
+    packageTree(ctx, packageDir);
+    for (const [relative, expected] of Object.entries(metadata.files)) {
+      const file = path.join(packageDir, relative);
+      if (!inside(packageDir, file)) throw Error(`invalid ASS package path: ${relative}`);
+      assertPlainPath(ctx, file);
+      const actual = createHash("sha256").update(ctx.fsApi.readFileSync(file)).digest("hex");
+      if (actual !== expected) throw Error(`ASS package checksum mismatch: ${relative}`);
+    }
+    return { packageDir, version: metadata.version, packageName: metadata.name, runtime: metadata.type };
+  }
   const required = RUNTIME_FILES.filter(file => !["libEGL.dll", "libGLESv2.dll", "resources/ass.ico"].includes(file));
   const missing = [];
   for (const relative of required) {

@@ -1,5 +1,8 @@
 import React from "react";
 import { AboutBrand } from "./about-brand.jsx";
+import { ActionMenu } from "./menus.jsx";
+import { GlassButton } from "./vendor/liquid-glass/glass-button";
+import "./liquid-glass.css";
 import {
   ArrowUpRight,
   Download,
@@ -31,7 +34,7 @@ export function UpdateBanner({ updates, onView, act }) {
             : ""}
         </span>
       </div>
-      <button className="text-button" onClick={onView}>
+      <button className="text-button ass-glass-quiet" onClick={onView}>
         查看更新
         <ArrowUpRight size={14} />
       </button>
@@ -87,18 +90,18 @@ export function Updates({ state, act, busy }) {
             {u.status === "error" && <p>{u.message}</p>}
             {u.status === "cached" && <p>上次检查结果</p>}
           </div>
-          <button
-            className="button"
+          <GlassButton
+            className="ass-glass-button"
+            size="sm"
+            tint={0.12}
+            pull={false}
+            iconPosition="start"
+            icon={checking ? <Loader2 className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
             disabled={checking || !!busy}
             onClick={() => act("update-check", () => api.call("update-check"))}
           >
-            {checking ? (
-              <Loader2 size={15} className="spin" />
-            ) : (
-              <RefreshCw size={15} />
-            )}
             检查更新
-          </button>
+          </GlassButton>
         </div>
         <div className="update-meta">
           <span>
@@ -137,27 +140,22 @@ export function Updates({ state, act, busy }) {
               {latest.notes || "此版本未附发布说明，请在 GitHub 发布页查看。"}
             </div>
             <div className="actions">
-              <button
-                className="button primary"
+              <GlassButton
+                className="ass-glass-button ass-glass-primary"
+                tint={0.12}
+                pull={false}
+                icon={<Download aria-hidden="true" />}
+                iconPosition="start"
                 disabled={!latest.download}
                 onClick={() => open("download")}
               >
-                <Download size={15} />
                 下载 Windows 版
-              </button>
-              <button className="button" onClick={() => open("release")}>
-                <ExternalLink size={15} />
-                发布说明
-              </button>
-              {latest.checksum && (
-                <button
-                  className="text-button"
-                  onClick={() => open("checksum")}
-                >
-                  校验文件
-                  <ArrowUpRight size={13} />
-                </button>
-              )}
+              </GlassButton>
+              <ActionMenu label="发布版本操作" items={[
+                { label: "发布说明", icon: ExternalLink, action: () => open("release") },
+                latest.checksum && { label: "校验文件", icon: Download, action: () => open("checksum") },
+                { label: "所有发布版本", icon: ArrowUpRight, action: () => open("releases") },
+              ]} />
             </div>
             {latest.download?.sha256 && (
               <details className="release-digest">
@@ -181,12 +179,12 @@ export function Updates({ state, act, busy }) {
         </div>
       </section>
       <AboutBrand version={state.version} />
-      <footer className="ass-about-footer">
-        <button className="text-button" onClick={() => open("releases")}>
+      {!u.available && <footer className="ass-about-footer">
+        <button className="text-button ass-glass-quiet" onClick={() => open("releases")}>
           所有发布版本
           <ArrowUpRight size={14} />
         </button>
-      </footer>
+      </footer>}
     </div>
   );
 }

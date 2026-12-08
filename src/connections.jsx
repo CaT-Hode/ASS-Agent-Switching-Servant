@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Power, Loader2, Wrench } from "./icons.jsx";
-import { Modal } from "./editors.jsx";
+import { Power, Wrench } from "./icons.jsx";
+import { DialogButton, Modal } from "./editors.jsx";
 import { ClientLocationRecovery } from "./client-location.jsx";
 import { ClientProcessChoice } from "./client-process-choice.jsx";
 import "./connections.css";
@@ -164,14 +164,14 @@ function ExitDialog({ onClose }) {
     {status?.active > 0 && <p className="connection-repair-note" role="status">当前有 {status.active} 个路由请求；安全退出需等待请求结束。</p>}
     {error && <p className="connection-confirm-message exit-error" role="alert">{error}</p>}
     <footer>
-      <button className="button" data-autofocus disabled={!!busy} onClick={onClose}>取消</button>
-      {status?.safeNeeded && <button className="button" disabled={!!busy || !plan || plan.active > 0}
+      <DialogButton data-autofocus disabled={!!busy} onClick={onClose}>取消</DialogButton>
+      {status?.safeNeeded && <DialogButton busy={busy === "safe"} disabled={!!busy || !plan || plan.active > 0}
         aria-describedby="exit-safe-description" onClick={() => exit("safe")}>
-        {busy === "safe" && <Loader2 size={14} className="spin" />}安全退出
-      </button>}
-      <button className="button primary" disabled={!!busy} aria-describedby="exit-direct-description" onClick={() => exit("direct")}>
-        {busy === "direct" && <Loader2 size={14} className="spin" />}直接退出
-      </button>
+        安全退出
+      </DialogButton>}
+      <DialogButton primary busy={busy === "direct"} disabled={!!busy} aria-describedby="exit-direct-description" onClick={() => exit("direct")}>
+        直接退出
+      </DialogButton>
     </footer>
   </Modal>;
 }
@@ -348,30 +348,30 @@ function ConnectionChangeDialog({ request, state, onClose, onComplete }) {
       {showRepair && <p className="connection-repair-note" role="status">
         {repairChecking ? "正在检查可修复内容…" : repair ? repair.migration ? "将备份并迁移到 DSH 当前 profile，不重启客户端。" : `将检查并恢复上次接入配置${repair.files ? `（${repair.files} 个文件）` : "及路由服务"}，保留未同步的模型编辑。${restart || close ? "" : "不关闭客户端，请先结束任务。"}` : repairReason || "点击修复将重新检查并恢复接入。"}
       </p>}
+      {showRepair && request.scope === "claude" && connection?.accountless && <p className="connection-repair-note">
+        恢复接入会选中 ASS 的桌面配置。其他第三方配置会保留，断开 ASS 接入后恢复此前的选择。
+      </p>}
       <ClientProcessChoice plan={restartPlan} value={processMode} onChange={setProcessMode} disabled={busy} />
       {plan?.restoreSessions > 0 && <p className="connection-repair-note">断开接入时将恢复 {plan.restoreSessions} 个对话的官方模型绑定。请先关闭 Codex，或选择强制关闭 / 重启。</p>}
       <footer>
-        <button
-          className="button"
+        <DialogButton
           data-autofocus
           disabled={busy || locating}
           onClick={onClose}
         >
           取消
-        </button>
-        {!request.repairOnly && !plan && !!error && <button className="button" disabled={locked} onClick={() => setRevision(value => value + 1)}>重新预览</button>}
-        {!request.repairOnly && (plan || !hasIssue) && <button
-          className="button primary"
+        </DialogButton>
+        {!request.repairOnly && !plan && !!error && <DialogButton disabled={locked} onClick={() => setRevision(value => value + 1)}>重新预览</DialogButton>}
+        {!request.repairOnly && (plan || !hasIssue) && <DialogButton
+          primary busy={busy}
           disabled={!plan || locked || waitForRequests || (restart && !plan.restart?.available) || (close && !plan.restart?.closeAvailable)}
           onClick={commit}
         >
-          {busy && <Loader2 size={14} className="spin" />}
           {request.accountless !== undefined ? "确定" : request.enabled ? request.sync || hasIssue ? "应用更改" : "开启接入" : request.scope === "all" ? "停止全部接入" : "断开接入"}
-        </button>}
-        {showRepair && <button className="button primary connection-repair" disabled={repairLocked || waitForRequests} onClick={repairConnection}>
-          {busy ? <Loader2 size={14} className="spin" /> : <Wrench size={15} />}
+        </DialogButton>}
+        {showRepair && <DialogButton primary busy={busy} icon={<Wrench />} disabled={repairLocked || waitForRequests} onClick={repairConnection}>
           {busy ? "恢复中…" : repairReason ? "重试恢复" : "恢复上次已应用配置"}
-        </button>}
+        </DialogButton>}
       </footer>
     </Modal>
   );
@@ -385,14 +385,13 @@ export function ConnectionService({ state, onManage, busy }) {
       <div>
         <strong>服务与接入管理</strong>
       </div>
-      <button
-        className="button"
+      <DialogButton
+        icon={<Power />}
         disabled={busy || state.connections.busy}
         onClick={() => onManage({ scope: "all", enabled: false })}
       >
-        <Power size={15} />
         停止全部接入与服务…
-      </button>
+      </DialogButton>
     </div>
   );
 }

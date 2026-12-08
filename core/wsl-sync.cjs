@@ -12,6 +12,11 @@ const { compareCatalogPriority } = require('./codex-default-models.cjs');
 const { ids } = require('./client-registry.cjs');
 const { API_KEY_ENV, freehandModels } = require('./freehand.cjs');
 const CLIENTS = ids('wsl');
+const MODEL_PREFERENCES = {
+  codex: ['model', 'model_reasoning_effort', 'model_context_window', 'model_auto_compact_token_limit'],
+  claude: ['model', 'autoCompactWindow'],
+  freehand: ['model', 'reasoning_effort'],
+};
 const present = value => ({ exists: true, value });
 const fieldAt = (data, keys) => {
   for (const key of keys) {
@@ -30,7 +35,21 @@ function change(text, format, keys, value) {
   else delete parent[keys.at(-1)];
   return TOML.stringify(data);
 }
-function planFiles(desired, previous = [], contents) {
+function restoreBaseline(text, old) {
+  const original = document(old.before, old.format).data;
+  let current = document(text, old.format).data;
+  for (const { keys } of old.fields) {
+    for (let end = keys.length - 1; end > 0; end--) {
+      const parent = keys.slice(0, end), { value } = fieldAt(current, parent);
+      if (fieldAt(original, parent).exists || !value || typeof value !== 'object' ||
+          Array.isArray(value) || Object.keys(value).length) continue;
+      text = change(text, old.format, parent, { exists: false });
+      current = document(text, old.format).data;
+    }
+  }
+  return equal(current, original) ? old.before : text;
+}
+function planFiles(desired, previous = [], contents, client) {
   const result = [], records = [];
   for (const file of new Set([...desired.map(d => d.file), ...previous.map(d => d.file)])) {
     const next = desired.find(d => d.file === file), old = previous.find(d => d.file === file);
@@ -45,23 +64,21 @@ function planFiles(desired, previous = [], contents) {
       const data = document(before, format).data;
       for (const field of old?.fields || []) {
         const current = fieldAt(data, field.keys), desired = next?.fields.find(f => equal(f.keys, field.keys));
-        const freehandSelection = old.freehand && field.keys.length === 1 && ['model', 'reasoning_effort'].includes(field.keys[0]);
-        if (!freehandSelection && !equal(current, field.after) && !(next && equal(current,
+        const modelPreference = field.keys.length === 1 && MODEL_PREFERENCES[client]?.includes(field.keys[0]);
+        if (!modelPreference && !equal(current, field.after) && !(next && equal(current,
           desired?.value === undefined ? { exists: false } : present(desired.value))))
           throw Error('WSL 受管配置被外部修改：' + field.keys.join('.'));
       }
-      if (!next && old && before === old.after) after = old.before;
-      else {
-        for (const field of old?.fields || []) if (!next?.fields.some(f => equal(f.keys, field.keys)))
-          after = change(after, format, field.keys, field.before);
-        const fields = (next?.fields || []).map(field => {
-          const prior = old?.fields.find(f => equal(f.keys, field.keys));
-          return { keys: field.keys, before: prior?.before || fieldAt(data, field.keys),
-            after: field.value === undefined ? { exists: false } : present(field.value) };
-        });
-        for (const field of fields) after = change(after, format, field.keys, field.after);
-        if (next) records.push({ file, format, before: old ? old.before : before, after, fields });
-      }
+      for (const field of old?.fields || []) if (!next?.fields.some(f => equal(f.keys, field.keys)))
+        after = change(after, format, field.keys, field.before);
+      const fields = (next?.fields || []).map(field => {
+        const prior = old?.fields.find(f => equal(f.keys, field.keys));
+        return { keys: field.keys, before: prior?.before || fieldAt(data, field.keys),
+          after: field.value === undefined ? { exists: false } : present(field.value) };
+      });
+      for (const field of fields) after = change(after, format, field.keys, field.after);
+      if (next) records.push({ file, format, before: old ? old.before : before, after, fields });
+      else after = restoreBaseline(after, old);
     }
     if (after !== before) result.push({ file, before, beforeHash: hash(before), after });
   }
@@ -104,9 +121,9 @@ function projection(id, source, info, base, contents = {}) {
     const effort = current && choice.model.efforts?.includes(live.reasoning_effort) && live.reasoning_effort !== 'ultra'
       ? live.reasoning_effort : choice.model.defaultEffort;
     return [
-      { ...fields('config.json', { provider: 'openai-responses', model: choice.id,
+      fields('config.json', { provider: 'openai-responses', model: choice.id,
         reasoning_effort: effort === 'ultra' ? 'max' : effort,
-        gateway: { api_base: base + '/clients/freehand/v1', api_key_env: API_KEY_ENV } }), freehand: true },
+        gateway: { api_base: base + '/clients/freehand/v1', api_key_env: API_KEY_ENV } }),
       { file: file('auth.json'), format: 'json', fields: [{ keys: ['api_keys', API_KEY_ENV], value: source.localToken }] },
     ];
   }
@@ -176,8 +193,9 @@ function windowsSources({ proxyConfig, nativeConfig, config, connections, router
   }));
 }
 class WslSync {
-  constructor({ dataDir, crypto, sources, port, executable = process.execPath, onChange = () => {}, startRouter = async () => {}, run }) {
-    Object.assign(this, { dataDir, crypto, sources, port, executable, onChange, startRouter });
+  constructor({ dataDir, crypto, sources, port, executable = process.execPath, onChange = () => {}, startRouter = async () => {},
+    enableDetectedByDefault = true, run }) {
+    Object.assign(this, { dataDir, crypto, sources, port, executable, onChange, startRouter, enableDetectedByDefault });
     this.file = path.join(dataDir, 'wsl-sync.enc.json');
     this.helper = fs.readFileSync(path.join(__dirname, 'wsl-agent.py'), 'utf8');
     this.run = run || this.execute.bind(this);
@@ -221,7 +239,10 @@ class WslSync {
     if (!equal(previous, state)) this.onChange();
     return state;
   }
-  enabled(id) { return this.state.enabled[id] ?? !!this.info?.binaries[id]; }
+  enabled(id) {
+    return this.state.enabled[id] ?? !!(this.info?.binaries[id] &&
+      (this.enableDetectedByDefault || this.state.records[id]?.length));
+  }
   freehandRouteEnabled() { return this.state.enabled.freehand !== false && !!this.state.records.freehand?.length; }
   freehandRoutingState(providers) {
     const source = filterProviders('freehand', { providers }, this.state.excludedProviders?.freehand);
@@ -320,7 +341,7 @@ class WslSync {
           if (names.length) {
             const contents = await this.run(this.state.distro, { action: 'read', files: names });
             const next = id === 'freehand' && source ? projection(id, source, this.info, base, contents) : desired;
-            const plan = planFiles(next, previous, contents);
+            const plan = planFiles(next, previous, contents, id);
             if (plan.files.length) {
               this.state.pending = { id, ...plan }; this.save();
               await this.run(this.state.distro, { action: 'write', files: plan.files });

@@ -164,8 +164,15 @@ function check(record) {
       throw Error("CC 无账号启动字段被外部修改，请先一键修复：" + f.path.join("."));
   }
 }
-function fingerprint(manager, record) {
-  const files = new Set([...Object.values(targets(manager)), ...Object.values(record?.targets || {})]);
-  return [...files].map(file => [file, read(file)]);
+function fingerprint(manager, record, route) {
+  const fields = new Map(), docs = new Map();
+  // Native startup may initialize onboarding and update project state. Guard
+  // onboarding once ASS owns it, and guard routing fields before applying.
+  const requested = specs(manager, route).filter(f => f.path[0] !== "hasCompletedOnboarding");
+  for (const f of [...(record?.fields || []), ...requested]) fields.set(JSON.stringify([f.file, f.path]), f);
+  return [...fields.values()].map(({ file, path: keys }) => {
+    if (!docs.has(file)) docs.set(file, document(read(file), "json").data);
+    return [file, keys, valueAt(docs.get(file), keys)];
+  });
 }
 module.exports = { targets, validate, plan, check, fingerprint, clearRoutedSelections };

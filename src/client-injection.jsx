@@ -1,6 +1,10 @@
 import React, { useState } from "react";
-import { ChevronRight, Layers3, Terminal, Monitor, Search } from "./icons.jsx";
+import { ChevronRight, KeyRound, Layers3, Monitor, Network, Terminal } from "./icons.jsx";
+import { GlassSearchField } from "./glass-text-field.jsx";
 import { providerBrand } from "./provider-brand.mjs";
+import { ActionMenu } from "./menus.jsx";
+import { GlassFormSelect } from "./glass-form-select.jsx";
+import { DialogButton } from "./editors.jsx";
 const api = window.ass;
 const protocols = { "openai-chat": "Chat Completions", "openai-responses": "Responses", anthropic: "Anthropic Messages" };
 
@@ -57,14 +61,15 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
     </header>
     {["codex", "claude"].includes(client.id) && <div className="accountless-control">
       <div><strong>无账号启动</strong>{accountlessHint && <small>{accountlessHint}</small>}</div>
-      {connection?.accountless && !(client.id === "codex" && client.desktop) && <button className="button" disabled={!!busy || !connection.accountlessAvailable || !client.launcher?.ready}
+      {connection?.accountless && !(client.id === "codex" && client.desktop) && <DialogButton icon={<Terminal />}
+        disabled={!!busy || !connection.accountlessAvailable || !client.launcher?.ready}
         title={client.id === "codex" && client.desktop ? "打开桌面端；已运行的窗口需重启加载配置" : client.id === "claude" ? "启动 Claude Code 命令行终端" : "以独立配置启动，不读取官方 OAuth"}
         onClick={() => act("accountless-launch", () => api.call(client.id === "codex" && client.desktop ? "client-open-desktop" : "client-accountless-launch", client.id), client.id === "claude" ? "已打开 Claude Code 终端" : "已启动客户端")}>
-        <Terminal size={15} />{client.id === "claude" ? "启动终端" : "启动"}</button>}
-      {client.id === "claude" && connection?.accountless && client.desktop && <button className="button"
+        {client.id === "claude" ? "启动终端" : "启动"}</DialogButton>}
+      {client.id === "claude" && connection?.accountless && client.desktop && <DialogButton icon={<Monitor />}
         disabled={!!busy || !connection.accountlessAvailable || !state.claudeDesktop?.current}
         onClick={() => act("claude-desktop-launch", () => api.call("client-open-desktop", "claude"))}>
-        <Monitor size={15} />启动桌面版</button>}
+        启动桌面版</DialogButton>}
       <button type="button" role="switch" className="provider-injection-switch" aria-label={client.name + " 无账号启动"}
         aria-checked={!!connection?.accountless} disabled={!!busy || state.connections.busy || (!connection?.accountless && !connection?.accountlessAvailable)}
         title={!connection?.accountlessAvailable && !connection?.accountless ? "请先开启接入并同步至少一个模型" : "仅影响此客户端，官方登录保留"}
@@ -74,10 +79,15 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
       <summary>Claude 桌面版 Gateway{state.claudeDesktop?.current && <small>已配置</small>}<ChevronRight size={15} /></summary>
       <div className="claude-desktop-setup-body">
         <p>{state.claudeDesktop?.error || (state.claudeDesktop?.conflict ? "检测到其他生效配置，ASS 不会覆盖。" : state.claudeDesktop?.current
-          ? "重新打开 Claude，选择 Continue with Gateway。" : "桌面版配置待同步，请点击页首刷新。")}</p>
+          ? "重新打开 Claude，选择 Continue with Gateway。" : state.claudeDesktop?.rebuild
+            ? "应用更改时会重建 ASS 配置，原配置会保留。" : "桌面版配置待同步，请在页首选择刷新状态。")}</p>
         <div className="claude-desktop-setup-actions">
-          <button className="button" onClick={() => act("claude-desktop-url", () => api.call("claude-desktop-copy", "url"), "网关地址已复制")}>复制网关地址</button>
-          <button className="button" onClick={() => act("claude-desktop-key", () => api.call("claude-desktop-copy", "key"), "本机密钥已复制")}>复制本机密钥</button>
+          <ActionMenu label="Claude Gateway 复制选项" items={[
+            { label: "复制网关地址", icon: Network,
+              action: () => act("claude-desktop-url", () => api.call("claude-desktop-copy", "url"), "网关地址已复制") },
+            { label: "复制本机密钥", icon: KeyRound,
+              action: () => act("claude-desktop-key", () => api.call("claude-desktop-copy", "key"), "本机密钥已复制") },
+          ]} />
         </div>
         <small>与无账号开关联动，使用时 ASS 需保持运行。</small>
       </div>
@@ -89,44 +99,44 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         <strong>独立 ASS 模型窗口</strong>
         <small>独立配置并行启动，下拉框直接显示已纳入模型与多档 Effort；不影响现有个人账号窗口。</small>
       </div>
-      {client.launcher?.ready && <button className="button" disabled={!!busy || !defaultModels.length}
+      {client.launcher?.ready && <DialogButton icon={<Terminal />} disabled={!!busy || !defaultModels.length}
         title={!defaultModels.length ? "请先在下方纳入至少一个供应商模型" : "以 ASS 第三方模型启动独立的 agy CLI 终端"}
         onClick={() => act("antigravity-model-launch", () => api.call("antigravity-model-launch", selectedDefault || defaultModels[0]?.ref || null), "已打开 Antigravity ASS 模型终端")}>
-        <Terminal size={15} />启动终端</button>}
-      {client.desktop && <button className="button" disabled={!!busy || !defaultModels.length}
+        启动终端</DialogButton>}
+      {client.desktop && <DialogButton icon={<Monitor />} disabled={!!busy || !defaultModels.length}
         title={!defaultModels.length ? "请先在下方纳入至少一个供应商模型" : "以独立配置目录启动 ASS 模型桌面版，下拉框直接显示全部 ASS 模型与 Effort 档位"}
         onClick={() => act("antigravity-desktop-launch", () => api.call("antigravity-desktop-launch", selectedDefault || defaultModels[0]?.ref || null))}>
-        <Monitor size={15} />启动桌面版</button>}
+        启动桌面版</DialogButton>}
       </div>
     </>}
-    {client.id === 'codex' && !connection?.enabled && (connection?.resumeRecovery?.count > 0 || connection?.resumeRecovery?.pending) && <button
-      className="button" disabled={!!busy || state.connections.busy}
+    {client.id === 'codex' && !connection?.enabled && (connection?.resumeRecovery?.count > 0 || connection?.resumeRecovery?.pending) && <DialogButton
+      disabled={!!busy || state.connections.busy}
       title="恢复 ASS 对话的官方供应商和模型绑定；需先关闭 Codex"
-      onClick={() => onManage({ scope: client.id, enabled: false, restoreSessions: true, name: client.name })}>恢复官方续聊</button>}
-    {['codex', 'claude', 'antigravity'].includes(client.id) && (defaultModels.length > 0 || officialModels.length > 0) && <label className="client-default-model">
+      onClick={() => onManage({ scope: client.id, enabled: false, restoreSessions: true, name: client.name })}>恢复官方续聊</DialogButton>}
+    {['codex', 'claude', 'antigravity'].includes(client.id) && (defaultModels.length > 0 || officialModels.length > 0) && <div className="client-default-model">
       <span>{client.id === 'claude' ? 'CLI 默认模型' : '默认模型'}</span>
-      <select aria-label={client.id === 'claude' ? 'Claude Code CLI 默认模型' : client.id === 'antigravity' ? 'Antigravity 默认模型' : 'Codex 默认模型'} value={selectedDefault} disabled={!!busy || state.connections.busy}
-        onChange={(e) => act("client-injection-default", () => api.call("client-injection", client.id, {
-          excludedProviders: [...excluded], defaultModel: e.target.value || null,
-        }))}>
-        <option value="">自动选择</option>
-        {officialModels.length > 0 && <optgroup label="OpenAI 官方订阅">{officialModels.map(m => <option key={m.ref} value={m.ref}>{m.name || m.model}</option>)}</optgroup>}
-        {defaultModels.length > 0 && <optgroup label="已注入模型">{defaultModels.map((m) => <option key={m.ref} value={m.ref}>{m.providerName} / {m.name || m.model}</option>)}</optgroup>}
-      </select>
-    </label>}
+      <GlassFormSelect label={client.id === 'claude' ? 'Claude Code CLI 默认模型' : client.id === 'antigravity' ? 'Antigravity 默认模型' : 'Codex 默认模型'}
+        value={selectedDefault} disabled={!!busy || state.connections.busy}
+        options={[
+          { value: '', label: '自动选择' },
+          ...(officialModels.length ? [{ label: 'OpenAI 官方订阅', items: officialModels.map(m => ({ value: m.ref, label: m.name || m.model })) }] : []),
+          ...(defaultModels.length ? [{ label: '已注入模型', items: defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` })) }] : []),
+        ]}
+        onValueChange={value => act('client-injection-default', () => api.call('client-injection', client.id, {
+          excludedProviders: [...excluded], defaultModel: value || null,
+        }))} />
+    </div>}
     {client.id === 'claude' && defaultModels.length > 0 && <>
-      <label className="client-default-model">
+      <div className="client-default-model">
         <span>Auto Mode 审查模型</span>
-        <select aria-label="Claude Code Auto Mode 审查模型" value={selectedReview} disabled={!!busy || state.connections.busy}
-          onChange={e => act('client-injection-review', () => api.call('client-injection', 'claude', { autoModeModel: e.target.value || null }))}>
-          <option value="">跟随当前终端模型</option>
-          {defaultModels.map(m => <option key={m.ref} value={m.ref}>{m.providerName} / {m.name || m.model}</option>)}
-        </select>
-      </label>
+        <GlassFormSelect label="Claude Code Auto Mode 审查模型" value={selectedReview} disabled={!!busy || state.connections.busy}
+          options={[{ value: '', label: '跟随当前终端模型' }, ...defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` }))]}
+          onValueChange={value => act('client-injection-review', () => api.call('client-injection', 'claude', { autoModeModel: value || null }))} />
+      </div>
       <p className="codex-tool-mode-hint">同步后用于新开的 ASS 模型终端；开启无账号启动后，直接运行 claude 也生效。审查在 CLI 内发起；兼容旧版时也映射 sonnet 别名，不改变权限模式。</p>
-      {!connection?.accountless && <button className="button" disabled={!!busy || state.connections.busy || !connection?.applied || !client.launcher?.ready}
+      {!connection?.accountless && <DialogButton icon={<Terminal />} disabled={!!busy || state.connections.busy || !connection?.applied || !client.launcher?.ready}
         onClick={() => act('claude-default-launch', () => api.call('client-model-launch', 'claude', selectedDefault || defaultModels[0].ref), '已打开 Claude Code 默认模型终端')}>
-        <Terminal size={15} />启动默认模型终端</button>}
+        启动默认模型终端</DialogButton>}
     </>}
     {client.id === 'codex' && <p className="codex-tool-mode-hint">
       {connection?.accountless
@@ -141,9 +151,9 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
       (connection?.resumeRecovery?.bindingCount > 0 || connection?.resumeRecovery?.pending) && <div className="accountless-control">
       <div><strong>旧对话续聊待修复{connection.resumeRecovery.bindingCount > 0 ? ` · ${connection.resumeRecovery.bindingCount} 个` : ''}</strong>
         <small>任务结束后正常退出 Codex，再点修复；保留原模型与聊天内容，无需 ChatGPT 登录。ASS 保持运行。</small></div>
-      <button className="button" disabled={!!busy || state.connections.busy || !connection.applied}
+      <DialogButton disabled={!!busy || state.connections.busy || !connection.applied}
         title={!connection.applied ? '请先同步接入以应用续聊兼容' : '修复旧对话的供应商绑定；请先正常退出 Codex'}
-        onClick={() => act('session-repair', () => api.call('codex-session-repair'))}>修复旧对话续聊</button>
+        onClick={() => act('session-repair', () => api.call('codex-session-repair'))}>修复旧对话续聊</DialogButton>
     </div>}
     {client.id === 'codex' && injection.models.some(m => m.protocol === 'openai-responses') && <p className="codex-tool-mode-hint">
       展开供应商，在模型菜单中设置工具兼容。工具调用变成普通文字时可切换“兼容模式”；更改后同步接入生效。
@@ -152,15 +162,10 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
       {client.id === 'claude' ? '已检测支持 Messages 的模型固定使用原生 Messages；其他模型可选择兼容协议。' : client.id === 'antigravity' ? '可为每个模型选择接口协议；多档思维强度自动分组为 Antigravity 可切换 Effort。个人账号窗口开启右上角接入后可通过 MCP 调用，官方模型与额度保持不变。' : '可为每个模型选择接口协议，仅影响此客户端；自动模式按检测结果选择。'}{client.id === 'antigravity' ? '' : '更改后同步接入生效。'}
     </p>}
     {!client.injectionUnsupported && groups.size > 0 && <div className="injection-model-filters">
-      <label className="injection-model-search"><Search size={15} />
-        <input type="search" aria-label="搜索接入供应商或模型" placeholder="搜索供应商或模型" value={search}
-          onChange={event => setSearch(event.target.value)} />
-      </label>
-      <select aria-label="筛选接入模型" value={modelFilter} onChange={event => setModelFilter(event.target.value)}>
-        <option value="all">全部模型</option>
-        <option value="included">已纳入</option>
-        <option value="issues">有问题</option>
-      </select>
+      <GlassSearchField className="injection-model-search" aria-label="搜索接入供应商或模型"
+        placeholder="搜索供应商或模型" value={search} onValueChange={setSearch} />
+      <GlassFormSelect label="筛选接入模型" value={modelFilter} onValueChange={setModelFilter}
+        options={[{ value: 'all', label: '全部模型' }, { value: 'included', label: '已纳入' }, { value: 'issues', label: '有问题' }]} />
     </div>}
     {wsl?.binary && wsl.error && <p className="error-box" role="status">WSL 同步失败：{wsl.error}</p>}
     {client.injectionUnsupported ? <p className="client-support-note">{client.injectionUnsupported}</p> :
@@ -171,6 +176,7 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         const checked = !excluded.has(id) && compatible.length > 0;
         const toInclude = models.filter(m => !m.issue && !m.included);
         const toExclude = models.filter(m => m.included);
+        const filtered = !!query || modelFilter !== "all";
         const disabled = !!busy || state.connections.busy;
         const wslChecked = !wslExcluded.has(id);
         const wslHint = !wsl?.enabled ? '请先在客户端设置中打开 WSL 自动同步。' :
@@ -191,10 +197,12 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
               </span>}
               <small>{all.filter(m => m.included).length} / {compatible.length} 已纳入</small><ChevronRight className="provider-disclosure" size={16} /></summary>
             {checked && <div className="injection-model-bulk">
-              <button type="button" className="button" disabled={disabled || !toInclude.length}
-                onClick={() => setIncluded(toInclude, true)}>{query || modelFilter !== "all" ? "纳入筛选结果" : "纳入全部模型"}</button>
-              <button type="button" className="button" disabled={disabled || !toExclude.length}
-                onClick={() => setIncluded(toExclude, false)}>{query || modelFilter !== "all" ? "排除筛选结果" : "排除全部模型"}</button>
+              <ActionMenu label={`${models[0].providerName} 批量操作`} compact disabled={disabled} items={[
+                { label: filtered ? "纳入筛选结果" : "纳入全部模型", disabled: !toInclude.length,
+                  action: () => setIncluded(toInclude, true) },
+                { label: filtered ? "排除筛选结果" : "排除全部模型", disabled: !toExclude.length,
+                  action: () => setIncluded(toExclude, false) },
+              ]} />
             </div>}
             <div className="client-provider-models">{models.map((m) => <div key={m.ref} className={m.issue ? "unavailable" : ""}>
               <label className="injection-model-choice">
@@ -206,35 +214,29 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
                   <small>{m.issue || m.adapter || protocols[m.protocol] || m.protocol}</small></span>
               </label>
               <div className="client-model-controls">
-              <label className="model-protocol">
+              <div className="model-protocol">
                 <span>接口协议</span>
-                <select aria-label={`${m.providerName} / ${m.name || m.model} 接口协议`}
+                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} 接口协议`}
                   value={m.protocolOverride || 'auto'} disabled={!!busy || state.connections.busy || m.nativeMessages}
                   title={m.nativeMessages ? '已检测支持 Messages，Claude Code 直接使用原生协议' : undefined}
-                  onChange={e => { const protocol = e.target.value;
-                    act('model-protocol', () => api.call('client-injection', client.id, {
-                      modelProtocol: { ref: m.ref, protocol },
-                    }));
-                  }}>
-                  <option value="auto">{!m.protocolOverride || m.protocolOverride === 'auto' ? `自动（${protocols[m.protocol] || m.protocol}）` : '自动选择'}</option>
-                  {Object.entries(protocols).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              {client.id === 'codex' && m.protocol === 'openai-responses' && <label className="codex-tool-mode">
+                  options={[
+                    { value: 'auto', label: !m.protocolOverride || m.protocolOverride === 'auto' ? `自动（${protocols[m.protocol] || m.protocol}）` : '自动选择' },
+                    ...Object.entries(protocols).map(([value, label]) => ({ value, label })),
+                  ]}
+                  onValueChange={protocol => act('model-protocol', () => api.call('client-injection', client.id, {
+                    modelProtocol: { ref: m.ref, protocol },
+                  }))} />
+              </div>
+              {client.id === 'codex' && m.protocol === 'openai-responses' && <div className="codex-tool-mode">
                 <span>Codex 工具兼容</span>
-                <select aria-label={`${m.providerName} / ${m.name || m.model} Codex 工具兼容`}
+                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} Codex 工具兼容`}
                   value={m.codexToolMode || 'auto'} disabled={!!busy || state.connections.busy}
                   title="自动识别：按服务判断；兼容模式：转换自定义工具和命名空间；原生格式：直接传递工具格式"
-                  onChange={e => { const mode = e.target.value;
-                    act('codex-tool-mode', () => api.call('client-injection', 'codex', {
-                      codexToolMode: { ref: m.ref, mode },
-                    }));
-                  }}>
-                  <option value="auto">自动识别</option>
-                  <option value="compatible">兼容模式</option>
-                  <option value="native">原生格式</option>
-                </select>
-              </label>}
+                  options={[{ value: 'auto', label: '自动识别' }, { value: 'compatible', label: '兼容模式' }, { value: 'native', label: '原生格式' }]}
+                  onValueChange={mode => act('codex-tool-mode', () => api.call('client-injection', 'codex', {
+                    codexToolMode: { ref: m.ref, mode },
+                  }))} />
+              </div>}
               </div>
             </div>)}</div>
           </details>

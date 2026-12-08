@@ -7,6 +7,7 @@ const YAML = require("yaml");
 const managedToml = require("./toml-managed.cjs");
 const zcode = require("./zcode-config.cjs");
 const dsh = require("./dsh-config.cjs");
+const { memoRead } = require("./read-scope.cjs");
 const hash = (s) =>
   createHash("sha256")
     .update(s || "")
@@ -37,31 +38,31 @@ function atomic(file, value) {
   }
 }
 
-function safePath(file) {
+function assertUnlinked(file) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw Error("原生配置路径包含链接，未写入");
+}
+function safePath(file, check = assertUnlinked) {
   if (!path.isAbsolute(file)) throw Error("原生配置路径必须是绝对路径");
   let cursor = path.resolve(file);
   while (true) {
-    try {
-      if (fs.lstatSync(cursor).isSymbolicLink())
-        throw Error("原生配置路径包含链接，未写入");
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
-    }
+    check(cursor);
     const parent = path.dirname(cursor);
     if (parent === cursor) break;
     cursor = parent;
   }
 }
 function read(file) {
-  safePath(file);
-  try {
-    if (fs.statSync(file).size > 8 * 1024 * 1024)
+  return memoRead(read, [file], () => {
+    // Snapshot reads share the directory checks. Writes always walk the live path.
+    safePath(file, cursor => memoRead(safePath, [cursor], () => assertUnlinked(cursor)));
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.size > 8 * 1024 * 1024)
       throw Error("原生配置文件超过 8 MiB");
-    return fs.readFileSync(file, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT") return null;
-    throw e;
-  }
+    try { return fs.readFileSync(file, "utf8"); }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  });
 }
 function document(text, format) {
   if (format === "dsh-patch") return dsh.document(text);

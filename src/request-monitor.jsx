@@ -1,13 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowDownLeft, ArrowUpRight, CheckCircle2, ChevronRight, Search, X, Zap, Play, Square } from './icons.jsx';
+import { Activity, ArrowDownLeft, ArrowUpRight, CheckCircle2, ChevronRight, X, Zap, Play, Square } from './icons.jsx';
+import { GlassSearchField } from './glass-text-field.jsx';
 import { usageModelName } from './usage-view.mjs';
 import { isNativeObservation, shortVisibleSample } from '../core/request-stats.mjs';
-import { transitionUI, Presence } from './surface-motion.jsx';
+import { Presence } from './surface-motion.jsx';
+import { useRustFrontend } from './rust-frontend.jsx';
+import { GlassSegments } from './glass-segments.jsx';
+import { GlassButton } from './vendor/liquid-glass/glass-button';
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './vendor/liquid-glass/glass-button-group';
+import { GlassSelect } from './vendor/liquid-glass/glass-select';
+import './liquid-glass.css';
 import { PROTOCOL_NAMES, clientName, providerName, requestKey, phaseName, requestStatus, known, fmt, seconds, monitorRows, summarizeRequests,
-  aggregateTps, aggregateEndToEndTps, currentTps, cacheRate, meanTtft, requestTimeline } from './request-monitor-view.mjs';
+  aggregateTps, aggregateEndToEndTps, currentTps, cacheRate, meanTtft, requestTimeline, prepareMonitorRows, rustMonitorView } from './request-monitor-view.mjs';
 import './request-monitor.css';
 const EMPTY = { rows: [], active: [], archive: [], archived: 0, error: '', limit: 200 };
 const PAGESIZE = 25;
+const RANGES = [['hour', '近 1 小时'], ['day', '近 24 小时'], ['week', '近 7 天'], ['all', '全部历史']];
+const GROUPS = [['requests', '请求明细'], ['model', '模型汇总'], ['provider', '供应商汇总']];
+const STATUS_OPTIONS = [
+  { value: 'all', label: '所有状态' }, { value: 'running', label: '进行中' },
+  { value: 'success', label: '成功' }, { value: 'failed', label: '失败或取消' },
+  { value: 'observed', label: '原生已观测' },
+];
+const filterChoices = (allLabel, choices, current, label = String) => [
+  { value: 'all', label: allLabel },
+  ...(current !== 'all' && !choices.includes(current) ? [{ value: current, label: `${label(current)} · 暂无记录` }] : []),
+  ...choices.map(value => ({ value, label: label(value) })),
+];
 const percent = value => known(value) ? fmt(value, 1) + '%' : '—';
 const time = value => new Date(value).toLocaleTimeString('zh-CN', { hour12: false });
 function Trend({ buckets }) {
@@ -89,22 +108,24 @@ export function RequestMonitor({ state, onPreferences }) {
   }));
   const [group, setGroup] = useState(saved?.group || 'requests'), [page, setPage] = useState(0), [selected, setSelected] = useState(null);
   const [now, setNow] = useState(Date.now);
-  const revision = useRef(undefined), refresh = useRef(null);
+  const archiveRange = paused ? 'all' : options.range;
+  const cursor = useRef({}), refresh = useRef(null);
   useEffect(() => {
-    if (paused) return;
     let cancelled = false, reading = false;
     const read = async () => {
       if (cancelled || reading || document.hidden) return;
       reading = true;
       try {
-        const next = await window.ass.call('request-monitor', revision.current);
+        const revision = cursor.current.range === archiveRange ? cursor.current.revision : undefined;
+        const next = await window.ass.call('request-monitor', revision, archiveRange);
         if (!cancelled) {
-          const changed = revision.current !== next.revision;
-          revision.current = next.revision;
+          const changed = revision !== next.revision;
+          cursor.current = { revision: next.revision, range: archiveRange };
           const active = next.active?.length ? next.active : EMPTY.active;
           setHistory(current => {
             if (!changed && !active.length && !current.active.length && next.error === current.error) return current;
-            return { ...next, rows: next.rows || current.rows, archive: next.archive || current.archive, active };
+            return { ...next, rows: next.rows || current.rows, archive: next.archive || current.archive,
+              archiveLabels: next.archiveLabels || current.archiveLabels, active };
           });
           setLoadError('');
           const sampledAt = next.now || Date.now();
@@ -114,20 +135,32 @@ export function RequestMonitor({ state, onPreferences }) {
       } catch (error) { if (!cancelled) setLoadError(error.message); }
       finally { reading = false; }
     };
+    // Freeze one complete sample so changing the range while paused remains local.
+    if (paused) { read(); return () => { cancelled = true; }; }
     refresh.current = read; read();
     const timer = setInterval(read, 1000);
     document.addEventListener('visibilitychange', read);
     return () => { cancelled = true; refresh.current = null; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [paused]);
+  }, [paused, archiveRange]);
   useEffect(() => { refresh.current?.(); }, [state.requestRevision]);
+  const wasm = useRustFrontend();
   const allRows = useMemo(() => [...history.active, ...history.rows], [history.active, history.rows]);
-  const allStatsRows = useMemo(() => [...allRows, ...history.archive], [allRows, history.archive]);
-  const rows = useMemo(() => monitorRows(allRows, options, now), [allRows, options, now]);
-  const statsRows = useMemo(() => monitorRows(allStatsRows, options, now), [allStatsRows, options, now]);
-  const summary = useMemo(() => summarizeRequests(statsRows, group === 'provider' ? 'provider' : 'model'), [statsRows, group]);
-  const buckets = useMemo(() => requestTimeline(statsRows, options.range, now), [statsRows, options.range, now]);
-  const providers = useMemo(() => [...new Set(allStatsRows.map(providerName))].sort(), [allStatsRows]);
-  const clients = useMemo(() => [...new Set(allStatsRows.map(row => row.client || 'unknown'))].sort(), [allStatsRows]);
+  const rustDetails = useMemo(() => prepareMonitorRows(wasm, allRows), [wasm, allRows]);
+  const rustArchive = useMemo(() => prepareMonitorRows(wasm, history.archive), [wasm, history.archive]);
+  useEffect(() => () => rustDetails?.free(), [rustDetails]);
+  useEffect(() => () => rustArchive?.free(), [rustArchive]);
+  const { rows, summary, buckets } = useMemo(() => {
+    const view = rustMonitorView(wasm, rustDetails, rustArchive, allRows, options, group, now);
+    if (view) return view;
+    const statsRows = monitorRows([...allRows, ...history.archive], options, now);
+    return {
+      rows: monitorRows(allRows, options, now),
+      summary: summarizeRequests(statsRows, group === 'provider' ? 'provider' : 'model'),
+      buckets: requestTimeline(statsRows, options.range, now),
+    };
+  }, [wasm, rustDetails, rustArchive, allRows, history.archive, options, group, now]);
+  const providers = useMemo(() => [...new Set([...(history.archiveLabels?.providers || []), ...allRows.map(providerName)])].sort(), [history.archiveLabels, allRows]);
+  const clients = useMemo(() => [...new Set([...(history.archiveLabels?.clients || []), ...allRows.map(row => row.client || 'unknown')])].sort(), [history.archiveLabels, allRows]);
   const selectedRow = selected && allRows.find(row => requestKey(row) === selected);
   const total = summary.total, maxPage = Math.max(0, Math.ceil(rows.length / PAGESIZE) - 1), currentPage = Math.min(page, maxPage);
   const patch = update => {
@@ -151,10 +184,11 @@ export function RequestMonitor({ state, onPreferences }) {
   return <div className="request-monitor">
     <header className="monitor-heading page-action-bar"><div><h2>请求监控</h2><p>吞吐、缓存与供应商表现，随请求实时更新。</p></div>
       <div className="monitor-live page-actions"><span className={paused ? 'paused' : ''}><i />{paused ? '已暂停刷新' : '实时更新'}</span>
-        <button className="button" onClick={() => setPaused(value => !value)}>{paused ? <Play size={14} /> : <Square size={14} />}{paused ? '继续刷新' : '暂停刷新'}</button></div></header>
-    <div className="monitor-toolbar"><div className="monitor-range" role="group" aria-label="监控时间范围">
-      {[['hour', '近 1 小时'], ['day', '近 24 小时'], ['week', '近 7 天'], ['all', '全部历史']].map(([value, label]) =>
-        <button key={value} aria-pressed={options.range === value} onClick={() => transitionUI(() => patch({ range: value }))}>{label}</button>)}</div>
+        <GlassButton size="sm" tint={0.12} pull={false} tempo="quick" className="ass-glass-button"
+          icon={paused ? <Play aria-hidden="true" /> : <Square aria-hidden="true" />} iconPosition="start"
+          onClick={() => setPaused(value => !value)}>{paused ? '继续刷新' : '暂停刷新'}</GlassButton></div></header>
+    <div className="monitor-toolbar"><GlassSegments label="监控时间范围" value={options.range} items={RANGES}
+      onChange={range => patch({ range })} />
       <span className="monitor-retained">明细 {fmt(history.rows.length)} / {fmt(history.limit)} · 已归档 {fmt(history.archived || 0)} 条</span></div>
     {(loadError || history.error) && <p className="error-box" role="alert">{loadError || history.error}</p>}
     <div className="monitor-kpis">{metrics.map(([label, value, icon, hint]) => <section key={label} className="monitor-kpi" aria-label={label}>
@@ -167,28 +201,24 @@ export function RequestMonitor({ state, onPreferences }) {
       <div className="monitor-cache-total"><span>缓存读取 <b>{total.cacheReadSamples ? fmt(total.cacheRead) : '—'}</b></span><span>缓存写入 <b>{total.cacheWriteSamples ? fmt(total.cacheWrite) : '—'}</b></span></div>
     </section></div>
     <section className="monitor-panel monitor-log" aria-label="模型请求记录">
-      <div className="monitor-log-heading"><div className="monitor-tabs" role="group" aria-label="监控视图">{[['requests', '请求明细'], ['model', '模型汇总'], ['provider', '供应商汇总']].map(([value, label]) =>
-        <button key={value} aria-pressed={group === value} onClick={() => {
-          transitionUI(() => { setGroup(value); setPage(0); setSelected(null); });
+      <div className="monitor-log-heading"><GlassSegments label="监控视图" value={group} items={GROUPS}
+        onChange={value => {
+          setGroup(value); setPage(0); setSelected(null);
           onPreferences?.({ group: value });
-        }}>{label}</button>)}</div>
+        }} />
         <span className="muted">{fmt(total.calls)} 个请求</span></div>
-      <div className="monitor-filters"><label className="monitor-search"><Search size={16} /><input aria-label="搜索模型、供应商或请求 ID" placeholder="搜索模型、供应商或请求 ID" value={options.search} onChange={event => patch({ search: event.target.value })} /></label>
-        <select aria-label="筛选供应商" value={options.provider} onChange={event => patch({ provider: event.target.value })}>
-          <option value="all">所有供应商</option>
-          {options.provider !== 'all' && !providers.includes(options.provider) &&
-            <option value={options.provider}>{options.provider} · 暂无记录</option>}
-          {providers.map(name => <option key={name} value={name}>{name}</option>)}
-        </select>
-        <select aria-label="筛选客户端" value={options.client} onChange={event => patch({ client: event.target.value })}>
-          <option value="all">所有客户端</option>
-          {options.client !== 'all' && !clients.includes(options.client) &&
-            <option value={options.client}>{clientName(options.client)} · 暂无记录</option>}
-          {clients.map(id => <option key={id} value={id}>{clientName(id)}</option>)}
-        </select>
-        <select aria-label="筛选请求状态" value={options.status} onChange={event => patch({ status: event.target.value })}><option value="all">所有状态</option><option value="running">进行中</option><option value="success">成功</option><option value="failed">失败或取消</option><option value="observed">原生已观测</option></select>
+      <div className="monitor-filters"><GlassSearchField className="monitor-search" aria-label="搜索模型、供应商或请求 ID"
+        placeholder="搜索模型、供应商或请求 ID" value={options.search} onValueChange={search => patch({ search })} />
+        <GlassSelect label="筛选供应商" className="ass-inline-glass-select monitor-filter-select" tempo="quick"
+          value={options.provider} options={filterChoices('所有供应商', providers, options.provider)}
+          onValueChange={provider => { if (provider) patch({ provider }); }} />
+        <GlassSelect label="筛选客户端" className="ass-inline-glass-select monitor-filter-select" tempo="quick"
+          value={options.client} options={filterChoices('所有客户端', clients, options.client, clientName)}
+          onValueChange={client => { if (client) patch({ client }); }} />
+        <GlassSelect label="筛选请求状态" className="ass-inline-glass-select monitor-filter-select" tempo="quick"
+          value={options.status} options={STATUS_OPTIONS} onValueChange={status => { if (status) patch({ status }); }} />
         <label className="monitor-diagnostics"><input type="checkbox" checked={options.diagnostics} onChange={event => patch({ diagnostics: event.target.checked })} />含连接测试</label></div>
-      {!(group === 'requests' ? rows.length : total.calls) ? <div className="monitor-empty"><Activity size={28} /><h3>{allStatsRows.length ? '没有符合条件的请求' : '等待第一个模型请求'}</h3><p>{allStatsRows.length ? '调整时间范围或筛选条件查看记录。' : '请求开始后，会在这里实时显示状态、耗时和吞吐。'}</p></div> :
+      {!(group === 'requests' ? rows.length : total.calls) ? <div className="monitor-empty"><Activity size={28} /><h3>{allRows.length || history.archive.length ? '没有符合条件的请求' : '等待第一个模型请求'}</h3><p>{allRows.length || history.archive.length ? '调整时间范围或筛选条件查看记录。' : '请求开始后，会在这里实时显示状态、耗时和吞吐。'}</p></div> :
         <div className="monitor-table-scroll">{group === 'requests' ? <table className="monitor-table"><thead><tr>
           {['时间', '模型 / 协议', '供应商 / 客户端', '输入 / 输出', '缓存读取', '可见 TPS', '首输出', '总耗时', '状态'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>
           {rows.slice(currentPage * PAGESIZE, (currentPage + 1) * PAGESIZE).map(row => <tr key={requestKey(row)} data-in-progress={row.inProgress || undefined} className={selectedRow && requestKey(selectedRow) === requestKey(row) ? 'selected' : ''}>
@@ -217,8 +247,14 @@ export function RequestMonitor({ state, onPreferences }) {
             </td>
             <td>{seconds(meanTtft(entry))}</td></tr>;
           })}</tbody></table>}</div>}
-      {group === 'requests' && rows.length > PAGESIZE && <footer className="monitor-pagination"><span>第 {currentPage + 1} / {maxPage + 1} 页</span><div>
-        <button className="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button><button className="button" disabled={currentPage >= maxPage} onClick={() => setPage(currentPage + 1)}>下一页</button></div></footer>}
+      {group === 'requests' && rows.length > PAGESIZE && <footer className="monitor-pagination">
+        <span>第 {currentPage + 1} / {maxPage + 1} 页</span>
+        <GlassButtonGroup aria-label="请求记录翻页" size="sm" material="clear" tint={0.12} className="ass-glass-actions">
+          <GlassButtonGroupItem disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</GlassButtonGroupItem>
+          <GlassButtonGroupSeparator />
+          <GlassButtonGroupItem disabled={currentPage >= maxPage} onClick={() => setPage(currentPage + 1)}>下一页</GlassButtonGroupItem>
+        </GlassButtonGroup>
+      </footer>}
     </section>
     <Presence show={!!selectedRow}>{selectedRow && <RequestDetail row={selectedRow} onClose={() => setSelected(null)} />}</Presence>
     <details className="monitor-method"><summary>指标口径与模型归并</summary><p>进行中请求置顶，每秒刷新。网关耗时从 ASS 收到请求开始，原生 Hook 时长从收到 Hook 开始。路由成功率统计 ASS 路由的已完成请求，原生观测只计入请求数和已记录的用量。</p>

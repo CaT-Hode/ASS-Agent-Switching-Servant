@@ -28,6 +28,7 @@ import { hasFreshQuotaSample, quotaWindowKey } from "../core/quota-history.mjs";
 import { QuotaHistory, ResetCreditDetails } from "./quota-monitor.jsx";
 import { UsageDrilldown } from "./usage-drilldown.jsx";
 import { harnessLogo } from "./provider-brand.mjs";
+import { GlassSegments } from "./glass-segments.jsx";
 import "./overview.css";
 const api = window.ass;
 const count = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 0 });
@@ -41,21 +42,6 @@ const compact = (n) =>
       : n >= 1e3
         ? (n / 1e3).toFixed(1) + "K"
         : count(n);
-function Segments({ label, value, items, onChange }) {
-  return (
-    <div className="usage-segments" role="group" aria-label={label}>
-      {items.map(([id, text]) => (
-        <button
-          key={id}
-          aria-pressed={id === value}
-          onClick={() => onChange(id)}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
 function UsageRefreshGlyph({ busy = false, large = false }) {
   return (
     <span
@@ -392,10 +378,11 @@ function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
         </div>
         {row.canRefresh && (
           <button
-            className="model-icon"
+            className="model-icon ass-refresh-button"
             aria-label={row.name + " 刷新额度"}
             title="刷新额度"
             disabled={!!busy}
+            aria-busy={busy === row.key}
             onClick={() => refresh(row)}
           >
             <RefreshCw
@@ -447,6 +434,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
     group: "client",
   };
   const clients = detectedClients(state);
+  const readyAccounts = clients.map(client => client.accounts.filter(account => account.ready).length);
   const visibleIds = new Set(clients.map((c) => c.id));
   const options = { ...savedOptions, client: visibleIds.has(savedOptions.client) ? savedOptions.client : "all" };
   const usage = state.usage || { rows: [], sources: [] };
@@ -471,7 +459,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
   const change = (patch) => {
     setSelected(null);
     setDrill(null);
-    act("usage-options", () => api.call("ui-preferences", { usage: patch }));
+    act("usage-options", () => api.call("ui-preferences", { usage: patch }), undefined, false);
   };
   const refresh = () => act("usage-refresh", () => api.call("usage-refresh"));
   useEffect(() => {
@@ -517,37 +505,19 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
   }
   return (
     <div className="usage-overview">
-      <div
+      <GlassSegments
         className="overview-client-tabs"
-        role="group"
-        aria-label="用量客户端"
-      >
-        <button
-          aria-pressed={options.client === "all"}
-          onClick={() => change({ client: "all" })}
-        >
-          <Layers size={16} />
-          汇总
-        </button>
-        {clients.map((c) => (
-          <button
-            key={c.id}
-            aria-pressed={options.client === c.id}
-            onClick={() => change({ client: c.id })}
-          >
-            <span
-              className={
-                "client-presence" +
-                (c.accounts.some((a) => a.ready) ? " present" : "")
-              }
-            />
-            {CLIENT_NAMES[c.id]}
-            <small>{c.accounts.filter((a) => a.ready).length}</small>
-          </button>
-        ))}
-      </div>
+        label="用量客户端"
+        value={options.client}
+        onChange={(client) => change({ client })}
+        items={[["all", <><Layers size={16} />汇总</>], ...clients.map((client, index) => [client.id, <>
+          <span className={readyAccounts[index] ? "client-presence present" : "client-presence"} />
+          {CLIENT_NAMES[client.id]}
+          <small>{readyAccounts[index]}</small>
+        </>])]}
+      />
       <div className="usage-toolbar">
-        <Segments
+        <GlassSegments
           label="用量视图"
           value={options.tab}
           items={[
@@ -559,7 +529,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
         />
         <div className="actions">
           {options.tab !== "quota" && (
-            <Segments
+            <GlassSegments
               label="统计时间范围"
               value={options.range}
               items={[
@@ -572,7 +542,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           )}
           <button
             type="button"
-            className="usage-refresh-button"
+            className="usage-refresh-button ass-refresh-button"
             aria-label="刷新本地用量"
             aria-disabled={usage.loading === true}
             aria-busy={usage.loading === true}
@@ -667,7 +637,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           <section className="usage-breakdown">
             <header>
               <h2>用量分类</h2>
-              <Segments
+              <GlassSegments
                 label="分类维度"
                 value={options.group}
                 items={[
@@ -718,7 +688,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
             账户与额度 <span className="count">{quotaAccounts.length}</span>
           </h2>
           <button
-            className="text-button"
+            className="text-button ass-glass-quiet"
             onClick={() => {
               if (options.client !== "all") setClientTarget(options.client);
               setView("clients");

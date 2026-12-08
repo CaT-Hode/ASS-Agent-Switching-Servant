@@ -49,7 +49,7 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, onCo
   const headerWidth = (width - 2 * inlineInset) * scale;
   return <aside className="settings-widget-preview" aria-label="请求悬浮窗预览">
     <div className="settings-preview-heading"><h4>预览</h4><span>{width} × {height} DIP</span>
-      {Object.keys(widget.columnWidths || {}).length > 0 && <button type="button" className="text-button"
+      {Object.keys(widget.columnWidths || {}).length > 0 && <button type="button" className="text-button ass-glass-quiet"
         disabled={disabled} onClick={() => onColumnWidths(null)}>重置列宽</button>}
     </div>
     <div ref={stage} className="settings-preview-stage widget-demo-stage">

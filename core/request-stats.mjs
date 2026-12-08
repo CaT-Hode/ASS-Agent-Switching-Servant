@@ -1,5 +1,8 @@
 export const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export const MIN_STABLE_TPS_MS = 1000;
+const HOUR_MS = 3600000;
+const DAY_MS = 24 * HOUR_MS;
+export const requestRangeMs = range => range === 'hour' ? HOUR_MS : range === 'day' ? DAY_MS : range === 'week' ? 7 * DAY_MS : 0;
 export const visibleTps = (tokens, ms) => known(tokens) && known(ms) && ms > 0 ? tokens * 1000 / ms : null;
 export const shortVisibleSample = row => !row.inProgress && known(row.tps) && row.visibleMs > 0 && row.visibleMs < MIN_STABLE_TPS_MS;
 export const requestOK = row => row.taskOk ?? row.ok ?? false;
@@ -13,9 +16,11 @@ export function emptyStats() {
 }
 export function addRequestStats(stats, row) {
   if (row.stats) {
-    for (const key of Object.keys(stats)) {
-      if (typeof stats[key] === 'boolean') stats[key] ||= row.stats[key] === true;
-      else if (known(row.stats[key])) stats[key] += row.stats[key];
+    for (const key of Object.keys(row.stats)) {
+      if (!Object.hasOwn(stats, key)) continue;
+      const value = row.stats[key];
+      if (typeof stats[key] === 'boolean') stats[key] ||= value === true;
+      else if (known(value)) stats[key] += value;
     }
     return;
   }

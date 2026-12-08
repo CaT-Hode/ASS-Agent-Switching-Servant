@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Check, ChevronRight, Folder, Search } from './icons.jsx';
 import { Modal } from './editors.jsx';
 import { WslSyncControl } from './wsl-sync.jsx';
+import { ActionMenu } from './menus.jsx';
+import { GlassFormSelect } from './glass-form-select.jsx';
 
 export function ClientSettings({ state, act, busy }) {
   const [selected, select] = useState(state.preferences.client);
@@ -20,10 +22,8 @@ export function ClientSettings({ state, act, busy }) {
     <section className="settings-group" aria-label="客户端安装与同步">
       <div className="settings-group-heading">
         <h4>安装位置与同步</h4>
-        <select className="settings-select" aria-label="选择要配置的客户端" value={client.id}
-          disabled={!!busy} onChange={event => select(event.target.value)}>
-          {clients.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select>
+        <GlassFormSelect className="settings-select" label="选择要配置的客户端" value={client.id}
+          disabled={!!busy} onValueChange={select} options={clients.map(row => ({ value: row.id, label: row.name }))} />
       </div>
       <ClientLocations key={client.id} {...{ client, state, act, busy }} />
     </section>
@@ -47,13 +47,11 @@ function ClientLocations({ client, state, act, busy }) {
         <p className={installed ? 'success' : ''}>{installed && <Check size={13} aria-hidden="true" />}{client.launcher?.message || '未检测到安装'}</p>
         {client.launcher?.location && <p><code className="settings-path">{client.launcher.location}</code></p>}
       </div>
-      <div className="actions">
-        <button type="button" className="button" disabled={!!busy} onClick={detect}><Search size={14} />自动识别</button>
-        <button type="button" className="button" disabled={!!busy}
-          onClick={() => call('client-directory', 'client-executable', true)}>选择目录</button>
-        <button type="button" className="button" disabled={!!busy}
-          onClick={() => call('client-path', 'client-executable')}>选择文件</button>
-      </div>
+      <ActionMenu label="启动入口" disabled={!!busy} items={[
+        { label: '自动识别', icon: Search, action: detect },
+        { label: '选择目录', icon: Folder, action: () => call('client-directory', 'client-executable', true) },
+        { label: '选择文件', action: () => call('client-path', 'client-executable') },
+      ]} />
     </div>
     {(notice || client.launcher?.ready) && <div className="settings-client-detail">
       {notice && <p role="status">{notice}</p>}
@@ -61,11 +59,10 @@ function ClientLocations({ client, state, act, busy }) {
     </div>}
     {client.id === 'kimi' && <div className="settings-row">
       <div className="settings-row-copy"><strong>Kimi 配置版本</strong></div>
-      <select className="settings-select" aria-label="Kimi 配置版本" value={client.nativeVariant || 'auto'}
+      <GlassFormSelect className="settings-select" label="Kimi 配置版本" value={client.nativeVariant || 'auto'}
         disabled={!!busy || state.connections.clients.kimi?.enabled}
-        onChange={event => call('client-native-variant', 'client-native-variant', event.target.value)}>
-        <option value="auto">自动识别</option><option value="current">Kimi Code（新版）</option><option value="legacy">Kimi CLI（旧版）</option>
-      </select>
+        onValueChange={value => call('client-native-variant', 'client-native-variant', value)}
+        options={[{ value: 'auto', label: '自动识别' }, { value: 'current', label: 'Kimi Code（新版）' }, { value: 'legacy', label: 'Kimi CLI（旧版）' }]} />
     </div>}
     <div className="settings-row">
       <div className="settings-row-copy"><strong>凭据检测位置</strong>

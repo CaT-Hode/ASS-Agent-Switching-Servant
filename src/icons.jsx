@@ -3,14 +3,33 @@ import { iconArt } from "./icon-art.mjs";
 export { Loader2 } from "lucide-react";
 
 const aliases = { Settings2: "settings2", Trash2: "trash2", MoreHorizontal: "ellipsis", Layers3: "layers-3", CheckCircle2: "circle-check", AlertCircle: "circle-alert", AlertTriangle: "triangle-alert" };
+const svgNamespace = "http://www.w3.org/2000/svg";
+const svgAttributeNames = { className: "class", strokeWidth: "stroke-width", strokeLinecap: "stroke-linecap", strokeLinejoin: "stroke-linejoin", strokeDasharray: "stroke-dasharray", strokeDashoffset: "stroke-dashoffset" };
 const draw = ([tag, attrs, children], key) => React.createElement(tag, { ...attrs, key }, children?.map(draw));
+const iconClass = name => aliases[name] || name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+function iconAttributes(className, size, strokeWidth, color, extra) {
+  return { xmlns: svgNamespace, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: color,
+    strokeWidth, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false",
+    className: `lucide lucide-${className} ass-icon ${extra}` };
+}
+function drawNative([tag, attributes, children]) {
+  const node = document.createElementNS(svgNamespace, tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key === "style") Object.assign(node.style, value);
+    else node.setAttribute(svgAttributeNames[key] || key, value);
+  }
+  if (children) node.append(...children.map(drawNative));
+  return node;
+}
+export function createIcon(name, size) {
+  return drawNative(["svg", { ...iconAttributes(iconClass(name), size, 2, "currentColor", ""), "data-motion-icon": name }, iconArt[name]]);
+}
 function icon(name) {
   const content = iconArt[name].map(draw);
-  const className = aliases[name] || name.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+  const className = iconClass(name);
   const Component = forwardRef(({ size = 24, strokeWidth = 2, absoluteStrokeWidth, color = "currentColor", className: extra = "", children, ...props }, ref) =>
-    <svg ref={ref} xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color}
-      strokeWidth={absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth} strokeLinecap="round" strokeLinejoin="round"
-      aria-hidden="true" focusable="false" className={`lucide lucide-${className} ass-icon ${extra}`} data-motion-icon={name} {...props}>{content}{children}</svg>);
+    <svg ref={ref} {...iconAttributes(className, size, absoluteStrokeWidth ? Number(strokeWidth) * 24 / Number(size) : strokeWidth, color, extra)}
+      data-motion-icon={name} {...props}>{content}{children}</svg>);
   Component.displayName = name;
   return Component;
 }

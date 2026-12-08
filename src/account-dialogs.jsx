@@ -1,6 +1,9 @@
 import React, { useState } from "react";
-import { Search, KeyRound, Plus, ChevronRight } from "./icons.jsx";
-import { Modal } from "./editors.jsx";
+import { KeyRound, Plus, ChevronRight, Wrench, Trash2 } from "./icons.jsx";
+import { GlassSearchField, GlassTextField } from "./glass-text-field.jsx";
+import { DialogButton, Modal } from "./editors.jsx";
+import { ActionMenu } from "./menus.jsx";
+import { GlassFormSelect } from "./glass-form-select.jsx";
 const api = window.ass;
 export function OfficialApiForm({ client, profiles, provider, preset, onClose }) {
   const [profileId, setProfileId] = useState(preset?.id || profiles[0]?.id || ""),
@@ -17,15 +20,16 @@ export function OfficialApiForm({ client, profiles, provider, preset, onClose })
         onClose();
       } catch (e) { setError(e.message); } finally { setBusy(false); }
     }}>
-      {!provider && <label className="field">服务<select value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-        {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select></label>}
-      <label className="field">账户名称<input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
-      <label className="field">API Key<input type="password" autoComplete="off" value={key} required={!provider}
+      {!provider && <GlassFormSelect className="field" label="服务" visibleLabel value={profileId}
+        onValueChange={setProfileId} options={profiles.map(p => ({ value: p.id, label: p.name }))} />}
+      <label className="field">账户名称<GlassTextField value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field">API Key<GlassTextField type="password" autoComplete="off" value={key} required={!provider}
         placeholder={provider ? "留空保留已保存的 Key" : ""} onChange={(e) => setKey(e.target.value)} /></label>
       {error && <p className="error-box" role="alert">{error}</p>}
-      <footer><button type="button" className="button" onClick={onClose}>取消</button>
-        <button className="button primary" disabled={busy || (!provider && !profile)}>保存账户</button></footer>
+      <footer>
+        <DialogButton onClick={onClose}>取消</DialogButton>
+        <DialogButton primary busy={busy} disabled={!provider && !profile} type="submit">保存账户</DialogButton>
+      </footer>
     </form>
   </Modal>;
 }
@@ -61,7 +65,7 @@ export function NativeKeyForm({ service, account, onClose }) {
       >
         <label className="field">
           账户名称
-          <input
+          <GlassTextField
             required
             maxLength={80}
             value={label}
@@ -70,7 +74,7 @@ export function NativeKeyForm({ service, account, onClose }) {
         </label>
         <label className="field">
           API Key
-          <input
+          <GlassTextField
             type="password"
             autoComplete="off"
             required={!account}
@@ -89,12 +93,12 @@ export function NativeKeyForm({ service, account, onClose }) {
           </p>
         )}
         <footer>
-          <button type="button" className="button" onClick={onClose}>
+          <DialogButton onClick={onClose}>
             取消
-          </button>
-          <button className="button primary" disabled={busy}>
+          </DialogButton>
+          <DialogButton primary busy={busy} type="submit">
             保存账户
-          </button>
+          </DialogButton>
         </footer>
       </form>
     </Modal>
@@ -141,30 +145,23 @@ export function AddAccount({ client, state, onClose, onOAuth }) {
     <Modal title={"添加 " + client.name + " 账户"} onClose={onClose}>
       <div className="account-add-actions">
         {client.oauth && (
-          <button className="button" onClick={onOAuth}>
-            <Plus size={15} />
+          <DialogButton icon={<Plus size={15} />} onClick={onOAuth}>
             原生授权账户
-          </button>
+          </DialogButton>
         )}
-        {profiles.length > 0 && <button
-          className={"button" + (creating ? " primary" : "")}
+        {profiles.length > 0 && <DialogButton
+          primary={creating}
+          aria-pressed={creating}
+          icon={<KeyRound size={15} />}
           onClick={() => setCreating(!creating)}
         >
-          <KeyRound size={15} />
           新建 API 账户
-        </button>}
+        </DialogButton>}
       </div>
       {!creating ? (
         <>
-          <label className="search">
-            <Search size={15} />
-            <input
-              aria-label="搜索已有 API 账户"
-              placeholder="搜索已有官方 API 账户"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <GlassSearchField aria-label="搜索已有 API 账户" placeholder="搜索已有官方 API 账户"
+            value={search} onValueChange={setSearch} />
           <div className="account-bind-list">
             {candidates.map((a) => (
               <button
@@ -204,14 +201,13 @@ export function AddAccount({ client, state, onClose, onOAuth }) {
                         profiles.some((profile) => profile.id === p.id),
                     )
                     .map((p) => (
-                      <button
-                        className="button"
+                      <DialogButton
                         key={p.id}
                         onClick={() => setEditor({ preset: p })}
                       >
                         {p.name}
                         <ChevronRight size={13} />
-                      </button>
+                      </DialogButton>
                     ))}
                 </div>
               </section>
@@ -237,10 +233,9 @@ export function NativeKeyAccounts({ service, accounts, state, act, busy }) {
           {service.name}
           <span className="count">{accounts.length}</span>
         </h2>
-        <button className="button primary" onClick={() => setEditor({})}>
-          <Plus size={14} />
+        <DialogButton primary icon={<Plus />} onClick={() => setEditor({})}>
           添加账户
-        </button>
+        </DialogButton>
       </header>
       <p className="hint">
         仅保管原生客户端 Key，不注入通用路由；OAuth 仍在原生客户端管理。
@@ -263,11 +258,7 @@ export function NativeKeyAccounts({ service, accounts, state, act, busy }) {
               <span className="tag">原生 API</span>
             </header>
             <footer>
-              <button className="text-button" onClick={() => setEditor(a)}>
-                编辑凭据
-              </button>
-              <button
-                className="button"
+              <DialogButton
                 disabled={!!busy}
                 onClick={() =>
                   act("copy-key", async () => {
@@ -278,16 +269,12 @@ export function NativeKeyAccounts({ service, accounts, state, act, busy }) {
                 }
               >
                 复制 Key
-              </button>
-              <button
-                className="text-button danger"
-                disabled={!!busy}
-                onClick={() =>
-                  act("remove-key", () => api.call("native-key-remove", a.id))
-                }
-              >
-                移除
-              </button>
+              </DialogButton>
+              <ActionMenu compact label={a.label + " 凭据操作"} items={[
+                { label: "编辑凭据", icon: Wrench, action: () => setEditor(a) },
+                { label: "移除", icon: Trash2, danger: true, disabled: !!busy,
+                  action: () => act("remove-key", () => api.call("native-key-remove", a.id)) },
+              ]} />
             </footer>
           </article>
         ))}

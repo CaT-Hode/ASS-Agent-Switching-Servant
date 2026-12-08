@@ -1,11 +1,10 @@
 .inventory-toolbar {
   margin-bottom: 12px;
 }
-.inventory-toolbar > .search {
+.inventory-toolbar > .inventory-search {
   flex: 1 1 320px;
   min-width: 220px;
   max-width: 380px;
-  min-height: 38px;
 }
 .inventory-toolbar > select {
   width: auto;
@@ -58,11 +57,10 @@
   background: transparent;
   cursor: pointer;
 }
-.supplier-card:has(.supplier-open:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
+.supplier-card:has(.supplier-open:focus-visible) .supplier-title h2 {
+  color: var(--accent);
 }
-.supplier-open:focus-visible {
+.app-shell .supplier-open:focus-visible {
   outline: none;
 }
 .supplier-card > :not(.supplier-open) {
@@ -75,8 +73,7 @@
 .supplier-card .provider-drag-handle,
 .supplier-card .supplier-quota-refresh,
 .supplier-card .supplier-quota button,
-.supplier-card [title],
-.supplier-card .supplier-quota select {
+.supplier-card [title] {
   pointer-events: auto;
 }
 .provider-drag-handle {
@@ -100,7 +97,7 @@
 }
 .supplier-card.drop-target {
   outline: 2px solid light-dark(#7c9885, #7c9885);
-  outline-offset: 3px;
+  outline-offset: -3px;
   background: light-dark(#f8f9f8, #2f3130);
 }
 .supplier-symbol img {
@@ -179,7 +176,7 @@
   gap: 8px;
   margin-bottom: 7px;
 }
-.supplier-quota-heading > select,
+.supplier-quota-select,
 .quota-account {
   flex: 1;
   min-width: 0;
@@ -189,13 +186,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.supplier-quota-heading > select {
+.supplier-quota-select {
   max-width: calc(100% - 38px);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: light-dark(white, #242424);
-  padding: 4px 6px;
 }
+.supplier-quota-select .ass-form-select-trigger { height: 30px; color: var(--ink); }
 .supplier-quota-refresh.model-icon {
   width: 26px;
   height: 26px;
@@ -267,43 +261,6 @@
     opacity: 0.95;
   }
 }
-.supplier-summary {
-  display: grid;
-  gap: 7px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.supplier-model-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-height: 62px;
-  align-content: start;
-  padding: 16px 0;
-}
-.supplier-model-tags > span {
-  max-width: 100%;
-  padding: 4px 8px;
-  border-radius: 5px;
-  background: light-dark(#f6f8f7, #2f3130);
-  font-size: 11px;
-  color: light-dark(#626262, #b4b4b4);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.supplier-model-tags .supplier-empty {
-  padding: 4px 0;
-}
-.supplier-card > footer .supplier-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--accent);
-  font-size: 12px;
-}
 .supplier-card > footer {
   border-top: 1px solid var(--border);
   padding-top: 13px;
@@ -346,9 +303,6 @@
 .configured-models .catalog-caption {
   margin-top: 6px;
 }
-.configured-models > .section-heading .search {
-  max-width: 210px;
-}
 .inline-model {
   border-top: 1px solid var(--border);
   padding: 18px 0 14px;
@@ -366,7 +320,7 @@
   grid-template-columns: 1.7fr 1.5fr 1.45fr 1fr 1fr;
   gap: 12px;
 }
-.inline-model-fields > label {
+.inline-model-fields > :is(label, .inline-model-field) {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -496,34 +450,6 @@
     transition: none;
   }
 }
-.client-model-selections label {
-  white-space: nowrap;
-}
-.configured-models > .section-heading .search {
-  min-height: 37px;
-}
-.client-model-selections {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding: 14px 0;
-}
-.client-model-selections label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-.client-model-selections select {
-  max-width: 250px;
-  border: 1px solid var(--border);
-  padding: 8px;
-  border-radius: 7px;
-  background: light-dark(#fff, #242424);
-  color: var(--ink);
-  font-size: 12px;
-}
 .catalog-state {
   padding-bottom: 16px;
   font-size: 12px;
@@ -531,12 +457,6 @@
 }
 
 /* Separate top-layer dialogs: the list yields space to its detail editor. */
-html {
-  scrollbar-gutter: stable;
-}
-html:has(dialog[open]) {
-  overflow: hidden;
-}
 .modal.provider-model-dialog,
 .modal.provider-side-dialog {
   --detail-width: clamp(460px, 43vw, 640px);
@@ -569,7 +489,7 @@ html:has(dialog[open]) {
   width: var(--detail-width);
   container-type: inline-size;
 }
-.modal.provider-side-dialog::backdrop {
+.modal:modal ~ .modal.provider-side-dialog::backdrop {
   background: transparent;
   backdrop-filter: none;
 }
@@ -603,11 +523,6 @@ html:has(dialog[open]) {
     flex-wrap: wrap;
     width: 100%;
   }
-  .configured-models > .section-heading .search {
-    flex: 1;
-    max-width: none;
-    min-width: 160px;
-  }
   .inline-model-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -639,7 +554,7 @@ html:has(dialog[open]) {
   .provider-model-catalog > .section-heading {
     gap: 12px;
   }
-  .catalog-toolbar .search {
+  .catalog-toolbar .catalog-search {
     width: 100%;
     flex-basis: 100%;
   }
@@ -648,4 +563,21 @@ html:has(dialog[open]) {
   .modal.provider-model-dialog {
     transition: none;
   }
+}
+.modal.provider-remove-confirm {
+  width: min(420px, calc(100vw - 32px));
+}
+.provider-remove-confirm .delete-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 4px 10px;
+  overflow-wrap: anywhere;
+}
+.provider-remove-confirm .delete-target svg { color: var(--danger); flex: none; }
+.provider-remove-confirm > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }

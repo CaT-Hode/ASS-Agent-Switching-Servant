@@ -1,8 +1,8 @@
 const path = require('node:path');
 class RequestWidget {
   constructor({ electron, preferences, read, refreshUsage, model, onChange = () => {} }) {
-    const { app, BrowserWindow, ipcMain, screen, powerMonitor, nativeTheme } = electron;
-    Object.assign(this, { app, BrowserWindow, ipcMain, screen, powerMonitor, nativeTheme, preferences, read, refreshUsage, model, onChange });
+    const { app, BrowserWindow, ipcMain, screen, powerMonitor, nativeTheme, nativeGlass } = electron;
+    Object.assign(this, { app, BrowserWindow, ipcMain, screen, powerMonitor, nativeTheme, nativeGlass, preferences, read, refreshUsage, model, onChange });
     this.rows = new model.WidgetRequests();this.root = path.resolve(__dirname, '..');this.lastScan = 0;
     this.isDragging = false;this.glassReady = false;
     this.lastThemePresented = -1;this.lastThemeReadback = -1;this.lastThemeSent = '';
@@ -111,12 +111,18 @@ class RequestWidget {
     this.scheduleNextTick(this.count > 0);
   }
   startGlass() {
+    const onError = error => { this.error = '桌面玻璃不可用：' + error.message; this.onChange(); };
     try {
-      const directory = this.app.isPackaged ? path.join(process.resourcesPath, 'desktop-glass') : path.join(this.root, 'native/bin/desktop-glass');
-      this.glass ||= require(path.join(directory, 'RequestGlass.node'));
+      if (this.nativeGlass) this.glass ||= this.nativeGlass();
+      else {
+        const directory = this.app.isPackaged ? path.join(process.resourcesPath, 'desktop-glass') : path.join(this.root, 'native/bin/desktop-glass');
+        this.glass ||= require(path.join(directory, 'RequestGlass.node'));
+      }
       this.glass.options({ ...this.glassOptions(), reducedMotion: this.nativeTheme.prefersReducedMotion ? 1 : 0 });
-      this.glass.start(this.window.getNativeWindowHandle());this.error = '';
-    } catch (error) { this.error = '桌面玻璃不可用：' + error.message;this.onChange(); }
+      if (this.nativeGlass) this.glass.start(onError);
+      else this.glass.start(this.window.getNativeWindowHandle());
+      this.error = '';
+    } catch (error) { onError(error); }
   }
   glassOptions() {
     const settings = this.preferences.state.requestWidget, count = this.visualCount ?? this.count ?? 0;
@@ -142,7 +148,7 @@ class RequestWidget {
   }
   schedulePositionSave() { clearTimeout(this.positionTimer);this.positionTimer = setTimeout(() => this.savePosition(), 200); }
   savePosition() {
-    if (!this.window || !this.positionDirty || this.isDragging || this.glass?.stats().dragging) return;
+    if (!this.window || !this.positionDirty || this.isDragging || this.glass?.stats()?.dragging) return;
     const [x, y] = this.window.getPosition(), [, height] = this.window.getContentSize();
     this.preferences.update({ requestWidget: { x, y, bottom: y + height } });this.positionDirty = false;
   }

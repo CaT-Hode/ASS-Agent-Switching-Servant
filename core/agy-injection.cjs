@@ -4,7 +4,6 @@ const { compactTokenLimit } = require("./context-budget.cjs");
 const { modelRef } = require("./client-policy.cjs");
 
 const MIN_CUSTOM_MODEL_VERSION = [1, 5, 13];
-const MIN_GATEWAY_VERSION = [1, 5, 5];
 const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const EFFORT_LABELS = {
   low: "Low",
@@ -13,6 +12,9 @@ const EFFORT_LABELS = {
   xhigh: "Extra",
   max: "Max",
 };
+const routeIds = new Map();
+const ROUTE_ID_CACHE_LIMIT = 4096;
+let routeIdCount = 0;
 
 function normalizeAgyEfforts(efforts = [], defaultEffort = "") {
   const mapped = [];
@@ -31,19 +33,34 @@ function normalizeAgyEfforts(efforts = [], defaultEffort = "") {
 }
 
 function agyRouteId(providerId, modelName) {
+  const provider = String(providerId), model = String(modelName);
+  let names = routeIds.get(provider);
+  const existing = names?.get(model);
+  if (existing) return existing;
+  // Cache identifiers only. Enabled flags, credentials and protocol selection
+  // still come from the current route state on each request.
+  if (routeIdCount >= ROUTE_ID_CACHE_LIMIT) {
+    routeIds.clear();
+    routeIdCount = 0;
+    names = undefined;
+  }
+  if (!names) routeIds.set(provider, names = new Map());
   const digest = crypto
     .createHash("sha256")
-    .update(String(providerId) + "\0" + String(modelName))
+    .update(provider + "\0" + model)
     .digest("hex")
     .slice(0, 14);
-  const tail = String(modelName)
+  const tail = model
     .split("/")
     .at(-1)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 36);
-  return `ass-${digest}${tail ? "-" + tail : ""}`;
+  const id = `ass-${digest}${tail ? "-" + tail : ""}`;
+  names.set(model, id);
+  routeIdCount++;
+  return id;
 }
 
 function extractAgyModelId(url) {
@@ -159,80 +176,68 @@ function agyGatewayModels(providers = [], capabilities = {}, defaultRef = null) 
   return out;
 }
 
+function resolvedModel({ provider, model, routeId: baseRouteId }, routeId = baseRouteId, effort = null) {
+  if (!provider.apiKey) throw Object.assign(Error("供应商缺少 API Key"), { status: 401 });
+  return { provider, model, routeId, baseRouteId, effort };
+}
+
 function resolveAgyModel(modelId, state, { allowFuzzy = false } = {}) {
   const clean = String(modelId || "").trim().replace(/^models\//, "");
   if (!clean) {
     throw Object.assign(Error("请求缺少模型标识"), { status: 400 });
   }
-  const providers = (state?.providers || []).filter((p) => p?.enabled);
-  const all = [];
-  for (const p of providers) {
-    for (const m of p.models || []) {
-      if (!m?.enabled) continue;
-      all.push({ provider: p, model: m, routeId: agyRouteId(p.id, m.model) });
+  const providers = state?.providers || [];
+  const hasRouteId = clean.startsWith("ass-");
+  if (hasRouteId) {
+    // A real model name may itself end in an effort word. Its exact route
+    // must win over a variant of another model.
+    const suffix = /-(low|medium|high|xhigh|max)$/.exec(clean);
+    const baseId = suffix && clean.slice(0, suffix.index);
+    const exact = [], byBase = [];
+    for (const provider of providers) {
+      if (!provider?.enabled) continue;
+      for (const model of provider.models || []) {
+        if (!model?.enabled) continue;
+        const routeId = agyRouteId(provider.id, model.model);
+        if (routeId === clean) exact.push({ provider, model, routeId });
+        else if (routeId === baseId) byBase.push({ provider, model, routeId });
+      }
     }
-  }
-
-  const exact = all.filter((entry) => entry.routeId === clean);
-  if (exact.length > 1) {
-    throw Object.assign(Error("Antigravity 模型路由标识冲突，请检查供应商配置"), { status: 409 });
-  }
-  if (exact.length === 1) {
-    const { provider, model, routeId } = exact[0];
-    if (!provider.apiKey) throw Object.assign(Error("供应商缺少 API Key"), { status: 401 });
-    return { provider, model, routeId, baseRouteId: routeId, effort: null };
-  }
-
-  // Match effort-suffixed Gateway model IDs: <baseRouteId>-(low|medium|high|xhigh|max)
-  const effortMatch = /-(low|medium|high|xhigh|max)$/.exec(clean);
-  if (effortMatch) {
-    const baseId = clean.slice(0, effortMatch.index);
-    const requestedEffort = effortMatch[1];
-    const byBase = all.filter((entry) => entry.routeId === baseId);
-    if (byBase.length > 1) {
+    const matches = exact.length ? exact : byBase;
+    if (matches.length > 1) {
       throw Object.assign(Error("Antigravity 模型路由标识冲突，请检查供应商配置"), { status: 409 });
     }
-    if (byBase.length === 1) {
-      const { provider, model, routeId } = byBase[0];
-      if (!provider.apiKey) throw Object.assign(Error("供应商缺少 API Key"), { status: 401 });
-      return { provider, model, routeId: clean, baseRouteId: routeId, effort: requestedEffort };
-    }
+    if (matches.length) return resolvedModel(matches[0], clean, exact.length ? null : suffix[1]);
   }
 
   if (allowFuzzy) {
     const lower = clean.toLowerCase();
-    const byRef = all.filter(
-      ({ provider: p, model: m }) =>
-        modelRef(p.id, m.model) === clean ||
-        `${p.id}::${m.model}` === clean ||
-        `${p.name}::${m.model}`.toLowerCase() === lower,
-    );
-    if (byRef.length === 1) {
-      const { provider, model, routeId } = byRef[0];
-      if (!provider.apiKey) throw Object.assign(Error("供应商缺少 API Key"), { status: 401 });
-      return { provider, model, routeId, baseRouteId: routeId, effort: null };
+    const jsonRef = clean.startsWith("["), qualified = clean.includes("::"), pickerLabel = lower.startsWith("ass · ");
+    const byRef = [], byName = [];
+    for (const provider of providers) {
+      if (!provider?.enabled) continue;
+      for (const model of provider.models || []) {
+        if (!model?.enabled) continue;
+        const name = model.model, display = model.displayName || name;
+        const refMatch = (jsonRef && modelRef(provider.id, name) === clean) ||
+          (qualified && (`${provider.id}::${name}` === clean || `${provider.name}::${name}`.toLowerCase() === lower));
+        const nameMatch = name.toLowerCase() === lower || display.toLowerCase() === lower ||
+          (pickerLabel && `ASS · ${provider.name} · ${display}`.toLowerCase() === lower);
+        if (!refMatch && !nameMatch) continue;
+        const item = { provider, model, routeId: agyRouteId(provider.id, name) };
+        if (refMatch) byRef.push(item);
+        if (nameMatch) byName.push(item);
+      }
     }
-    const byName = all.filter(({ provider: p, model: m }) => {
-      const displayName = m.displayName || m.model;
-      const label = `ASS · ${p.name} · ${displayName}`;
-      return (
-        m.model.toLowerCase() === lower ||
-        displayName.toLowerCase() === lower ||
-        label.toLowerCase() === lower
-      );
-    });
-    if (byName.length === 1) {
-      const { provider, model, routeId } = byName[0];
-      if (!provider.apiKey) throw Object.assign(Error("供应商缺少 API Key"), { status: 401 });
-      return { provider, model, routeId, baseRouteId: routeId, effort: null };
-    }
+    if (byRef.length === 1) return resolvedModel(byRef[0]);
+    if (byName.length === 1) return resolvedModel(byName[0]);
     if (byName.length > 1) {
       const hints = byName.map((e) => `${e.routeId} (${e.provider.name} / ${e.model.model})`).join(", ");
       throw Object.assign(Error(`模型名称「${clean}」匹配到多个供应商，请指定 routeId：${hints}`), { status: 409 });
     }
   }
 
-  if (!allowFuzzy && !clean.startsWith("ass-")) {
+  if (!allowFuzzy && !hasRouteId) {
     throw Object.assign(
       Error(`模型 ${clean} 不是 ASS 注入模型；请在 agy 中执行 /model 选择「ASS · ...」模型`),
       { status: 400 },
@@ -260,10 +265,6 @@ function versionAtLeast(versionText, minVersion) {
 
 function versionSupported(versionText) {
   return versionAtLeast(versionText, MIN_CUSTOM_MODEL_VERSION);
-}
-
-function gatewayVersionSupported(versionText) {
-  return versionAtLeast(versionText, MIN_GATEWAY_VERSION);
 }
 
 function agyGatewayEnv({ port = 25819, localToken, wireProtocol = "genai" }) {
@@ -391,8 +392,6 @@ function agyDesktopLaunch({
 }
 
 module.exports = {
-  MIN_CUSTOM_MODEL_VERSION,
-  MIN_GATEWAY_VERSION,
   AGY_EFFORTS,
   EFFORT_LABELS,
   normalizeAgyEfforts,
@@ -404,7 +403,6 @@ module.exports = {
   resolveAgyModel,
   resolveAgyRoute,
   versionSupported,
-  gatewayVersionSupported,
   agyGatewayEnv,
   agyLaunch,
   agyDesktopLaunch,

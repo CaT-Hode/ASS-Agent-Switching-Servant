@@ -15,7 +15,7 @@ const petalMask = `url("data:image/svg+xml,${encodeURIComponent(
 )}")`;
 export function AssLogo({ interactive = false }) {
   return <span className="ass-logo">
-    <img src="./ass-app-icon.png" alt="ASS 菊花标志" />
+    <img src="./ass-logo.svg" alt="ASS 菊花标志" />
     <span className="ass-logo-petals" aria-hidden="true" style={{ maskImage: petalMask }} />
     {interactive && <span className="brand-logo-color" aria-hidden="true" style={{ maskImage: petalMask }} />}
   </span>;

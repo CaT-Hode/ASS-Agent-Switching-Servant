@@ -1,0 +1,61 @@
+@layer theme, base, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./vendor/liquid-glass";
+@source "./model-editor.jsx";
+@source "./providers.jsx";
+@source "./glass-action-menu.jsx";
+@source "./editors.jsx";
+@custom-variant dark (&:where([data-color-theme="dark"], [data-color-theme="dark"] *));
+
+.modal:has(.model-glass-toolbar),
+.modal.model-glass-editor {
+  overflow-x: hidden;
+}
+
+.model-glass-toolbar .model-glass-search {
+  flex: 1;
+  min-width: 160px;
+  max-width: 360px;
+}
+
+@layer base {
+  .ass-glass-actions button,
+  .model-glass-editor button.ass-glass-button {
+    border: 0;
+    background: transparent;
+  }
+}
+
+.ass-glass-primary {
+  color: var(--ass-control-primary);
+  font-weight: 650;
+}
+.provider-editor-tabs { margin-block-end: 16px; }
+
+:is(.ass-glass-actions, .ass-glass-button, .model-protocol-select button):not([data-glass-ready]) {
+  background-color: var(--ass-control-clear);
+  border: 1px solid var(--border);
+  backdrop-filter: none;
+}
+
+.model-glass-editor .model-protocol-select { gap: 7px; }
+.model-protocol-select > :first-child:not(button) {
+  color: light-dark(#585858, #e7ece9);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.model-protocol-select button { border-style: solid; }
+.ass-inline-glass-select { flex: none; min-inline-size: 154px; gap: 0; }
+.ass-inline-glass-select > :first-child:not(button) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ass-inline-glass-select button { background: var(--ass-control-clear); border-color: var(--ass-control-line); }
+.model-glass-editor .model-protocol-field + .field input[type="number"] {
+  min-height: 48px;
+}

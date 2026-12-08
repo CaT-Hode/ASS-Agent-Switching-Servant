@@ -58,7 +58,7 @@
 }
 .settings-range-input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
 .settings-range-input::-webkit-slider-thumb { appearance: none; width: var(--range-rest-width); height: 100%; border: 0; background: transparent; box-shadow: none; }
-.settings-range:has(.settings-range-input:focus-visible) .settings-range-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+.settings-range:has(.settings-range-input:focus-visible) .settings-range-track { outline: 2px solid var(--accent); outline-offset: -3px; }
 .settings-range:has(.settings-range-input:disabled) { opacity: .55; }
 .settings-range-control .settings-range-input:disabled { cursor: default; }
 .settings-range-units { position: relative; display: flex; align-items: center; }

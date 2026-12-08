@@ -1,10 +1,26 @@
 const { SseParser } = require('./sse-parser.cjs');
 const { assertTaskOutcome } = require('./task-outcome.cjs');
 const { MIN_STABLE_TPS_MS, visibleTps } = require('./request-stats.mjs');
+const empty = [];
+const terminalEvents = new Set(['response.completed', 'response.incomplete', 'message_stop']);
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const requestTps = (tokens, ms) => tokenCount(tokens) !== null && Number.isFinite(ms) && ms > 0 ? tokens * 1000 / ms : null;
 const visibleOutputTokens = usage => tokenCount(usage?.outputTokens) !== null && tokenCount(usage?.reasoningTokens) !== null &&
   usage.reasoningTokens <= usage.outputTokens ? usage.outputTokens - usage.reasoningTokens : null;
+
+function deltaUnits(text) {
+  if (typeof text !== 'string' || !text.length) return 0;
+  if (!/[^\x00-\x7f]/.test(text)) return text.length / 4;
+  // Count Unicode code points while retaining the quarter-token ASCII estimate.
+  let quarters = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 128) continue;
+    quarters += 3;
+    if ((code & 0xfc00) === 0xd800 && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { i++; quarters--; }
+  }
+  return quarters / 4;
+}
 
 // Observation only. No prompt/output text, credentials or response headers are
 // retained. A metrics parse failure must never change the inference stream.
@@ -15,37 +31,56 @@ class RequestMetrics {
     this.firstVisible = null; this.lastVisible = null; this.visibleUnits = 0;
     this.reportedVisibleTokens = null; this.reportedVisibleAtUnits = 0;
   }
+  reportUsage(patch) {
+    this.usage ||= {};
+    for (const [key, value] of Object.entries(patch)) if (value !== null) this.usage[key] = value;
+    if (patch.outputTokens !== null) this.reportedAtUnits = this.outputUnits;
+    const visible = visibleOutputTokens(patch);
+    if (visible !== null) {
+      this.reportedVisibleTokens = visible;
+      this.reportedVisibleAtUnits = this.visibleUnits;
+    }
+  }
   event(event, receivedAt = this.now()) {
-    const delta = event.delta;
-    const pieces = [];
-    if (/\.delta$/.test(event.type || '') && /output_text|reasoning|function_call_arguments|custom_tool_call_input/.test(event.type))
-      pieces.push([delta, !event.type.includes('reasoning')]);
-    if (event.type === 'content_block_delta') pieces.push([delta?.text, true], [delta?.thinking, false], [delta?.partial_json, true]);
-    if (event.type === 'content_block_start') pieces.push([event.content_block?.text, true], [event.content_block?.thinking, false]);
-    for (const choice of event.choices || []) {
-      pieces.push([choice.delta?.content, true], [choice.delta?.reasoning_content, false], [choice.delta?.reasoning, false]);
-      for (const tool of choice.delta?.tool_calls || []) pieces.push([tool.function?.arguments, true]);
+    const { type, delta } = event;
+    let visible = 0, reasoning = 0;
+    if (/\.delta$/.test(type || '') && /output_text|reasoning|function_call_arguments|custom_tool_call_input/.test(type)) {
+      if (type.includes('reasoning')) reasoning += deltaUnits(delta);
+      else visible += deltaUnits(delta);
     }
-    for (const candidate of event.candidates || []) {
-      for (const part of candidate.content?.parts || []) {
-        if (typeof part.text === 'string' && part.text.length) pieces.push([part.text, !part.thought]);
-        else if (part.functionCall?.args) pieces.push([JSON.stringify(part.functionCall.args), true]);
+    if (type === 'content_block_delta') {
+      visible += deltaUnits(delta?.text) + deltaUnits(delta?.partial_json);
+      reasoning += deltaUnits(delta?.thinking);
+    } else if (type === 'content_block_start') {
+      visible += deltaUnits(event.content_block?.text);
+      reasoning += deltaUnits(event.content_block?.thinking);
+    }
+    for (const { delta } of event.choices || empty) {
+      visible += deltaUnits(delta?.content);
+      reasoning += deltaUnits(delta?.reasoning_content) + deltaUnits(delta?.reasoning);
+      for (const tool of delta?.tool_calls || empty) visible += deltaUnits(tool.function?.arguments);
+    }
+    for (const candidate of event.candidates || empty) {
+      for (const part of candidate.content?.parts || empty) {
+        if (typeof part.text === 'string' && part.text.length) {
+          if (part.thought) reasoning += deltaUnits(part.text);
+          else visible += deltaUnits(part.text);
+        } else if (part.functionCall?.args) visible += deltaUnits(JSON.stringify(part.functionCall.args));
       }
     }
-    for (const [text, visible] of pieces) if (typeof text === 'string' && text.length) {
+    if (visible || reasoning) {
       this.first ??= receivedAt;
-      // Keep numeric estimates only. A usage report in this same event covers
-      // these deltas too, so apply its cumulative count after observing them.
-      let units = 0;
-      for (const character of text) units += character.codePointAt(0) < 128 ? .25 : 1;
-      this.outputUnits += units;
+      this.outputUnits += visible + reasoning;
       if (visible) {
-        this.firstVisible ??= receivedAt; this.lastVisible = receivedAt; this.visibleUnits += units;
+        this.firstVisible ??= receivedAt;
+        this.lastVisible = receivedAt;
+        this.visibleUnits += visible;
       }
     }
+    // A cumulative usage report covers the deltas in this event as well.
     const usage = event.response?.usage || event.message?.usage || event.usage;
     if (usage && typeof usage === 'object') {
-      const anthropic = event.type?.startsWith('message_') || event.type === 'message' ||
+      const anthropic = type?.startsWith('message_') || type === 'message' ||
         Object.hasOwn(usage, 'cache_read_input_tokens') || Object.hasOwn(usage, 'cache_creation_input_tokens');
       const patch = {
         inputTokens: tokenCount(usage.input_tokens ?? usage.prompt_tokens),
@@ -54,13 +89,7 @@ class RequestMetrics {
         cacheWriteTokens: tokenCount(usage.cache_creation_input_tokens),
         reasoningTokens: tokenCount(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens ?? usage.thoughts_token_count),
       };
-      this.usage ||= {};
-      for (const [key, value] of Object.entries(patch)) if (value !== null) this.usage[key] = value;
-      if (patch.outputTokens !== null) this.reportedAtUnits = this.outputUnits;
-      const reportedVisible = visibleOutputTokens(patch);
-      if (reportedVisible !== null) {
-        this.reportedVisibleTokens = reportedVisible; this.reportedVisibleAtUnits = this.visibleUnits;
-      }
+      this.reportUsage(patch);
       // Anthropic's input_tokens excludes cache reads/writes. OpenAI's includes
       // them. Normalize both to total input without adding repeated snapshots.
       if (anthropic) {
@@ -81,21 +110,14 @@ class RequestMetrics {
         : total !== null && prompt !== null && total >= prompt + toolUsePrompt
           ? total - prompt - toolUsePrompt
           : null;
-      const patch = {
+      this.reportUsage({
         inputTokens: prompt,
         outputTokens,
         cacheReadTokens: tokenCount(gm.cachedContentTokenCount ?? gm.cached_content_token_count),
         reasoningTokens: thoughts,
-      };
-      this.usage ||= {};
-      for (const [key, value] of Object.entries(patch)) if (value !== null) this.usage[key] = value;
-      if (patch.outputTokens !== null) this.reportedAtUnits = this.outputUnits;
-      const reportedVisible = visibleOutputTokens(patch);
-      if (reportedVisible !== null) {
-        this.reportedVisibleTokens = reportedVisible; this.reportedVisibleAtUnits = this.visibleUnits;
-      }
+      });
     }
-    if (event.usage || event.response?.usage || gm || ['response.completed', 'response.incomplete', 'message_stop'].includes(event.type)) this.last = receivedAt;
+    if (event.usage || event.response?.usage || gm || terminalEvents.has(type)) this.last = receivedAt;
   }
   observe(response, signal, onData = () => {}) {
     if (!response.body) return response;

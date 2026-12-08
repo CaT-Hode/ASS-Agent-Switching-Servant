@@ -2,11 +2,8 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, lazy, Sus
 import { createRoot } from "react-dom/client";
 import {
   Network,
-  LayoutGrid,
-  Boxes,
   Activity,
   ChevronRight,
-  Settings2,
   X,
   Monitor,
   CheckCircle2,
@@ -14,20 +11,13 @@ import {
   Loader2,
   Play,
   Square,
-  MessagesSquare,
-  Zap,
 } from "./icons.jsx";
 import "./style.css";
 import "./controls.css";
 import "./polish.css";
 import "./clients.css";
 import "./sidebar.css";
-import { Clients } from "./clients.jsx";
-import { ConnectionDialog } from "./connections.jsx";
 import { useIconMotion } from "./icon-motion.jsx";
-import { Providers } from "./providers.jsx";
-import { UpdateBanner } from "./updates.jsx";
-import { Settings } from "./settings.jsx";
 import { modelKey, ModelCheckButton } from "./model-inspection.jsx";
 import { DiagnosticTime } from "./diagnostic-time.jsx";
 import { Overview } from "./overview.jsx";
@@ -37,23 +27,22 @@ import { usageModelName } from './usage-view.mjs';
 import { applyTheme, useSystemTheme } from "./theme.jsx";
 import { InteractiveBrand } from "./interactive-brand.jsx";
 import { AssLogo } from "./ass-logo.jsx";
-import { WindowControls } from "./window-controls.jsx";
+import { RustChrome } from "./rust-chrome.jsx";
 import { DiagnosticDetails } from "./diagnostic-details.jsx";
+import { getRustFrontend, loadRustFrontend } from "./rust-frontend.mjs";
 import "./theme.css";
 import "./motion.css";
 import "./disclosures.css";
+import "./glass-controls.css";
 const api = window.ass;
+const Clients = lazy(() => import("./clients.jsx").then(({ Clients }) => ({ default: Clients })));
+const Settings = lazy(() => import("./settings.jsx").then(({ Settings }) => ({ default: Settings })));
+const UpdateBanner = lazy(() => import("./updates.jsx").then(({ UpdateBanner }) => ({ default: UpdateBanner })));
+const ConnectionDialog = lazy(() => import("./connections.jsx").then(({ ConnectionDialog }) => ({ default: ConnectionDialog })));
 const Conversations = lazy(() => import("./conversations.jsx").then((m) => ({ default: m.Conversations })));
+const Providers = lazy(() => import("./providers.jsx").then((m) => ({ default: m.Providers })));
 const RequestMonitor = lazy(() => import('./request-monitor.jsx').then(module => ({ default: module.RequestMonitor })));
-const NAVIGATION = [
-  ['overview', LayoutGrid, '路由总览'], ['monitor', Zap, '请求监控'], ['providers', Boxes, '供应商与模型'],
-  ['clients', Monitor, '客户端与账户'], ['conversations', MessagesSquare, '对话管理'],
-  ['diagnostics', Activity, '连接诊断'], ['settings', Settings2, '设置'],
-];
-const pageMotion = (from, to) => {
-  const delta = NAVIGATION.findIndex(([id]) => id === to) - NAVIGATION.findIndex(([id]) => id === from);
-  return delta > 0 ? 'down' : delta < 0 ? 'up' : 'fade';
-};
+const pageMotion = (from, to) => getRustFrontend()?.navigationMotion(from, to) || 'fade';
 const date = (value) =>
   new Date(value).toLocaleTimeString("zh-CN", { hour12: false });
 function Button({
@@ -264,7 +253,7 @@ function Diagnostics({ state, providers, act, busy }) {
           </div>
           <div>
             <dt>TLS 校验</dt>
-            <dd>已开启 · Chromium 系统网络栈</dd>
+            <dd>已开启 · Windows 系统证书</dd>
           </div>
         </dl>
       </div>
@@ -284,6 +273,8 @@ function App() {
     [busy, setBusy] = useState(""),
     [toast, setToast] = useState(null);
   const [requestActivity, setRequestActivity] = useState(null);
+  const [frontend, setFrontend] = useState(getRustFrontend);
+  const [frontendError, setFrontendError] = useState("");
   const [settingsSection, setSettingsSection] = useState('general');
   const state = useMemo(() => {
     if (!snapshot || !requestActivity || requestActivity.sequence <= snapshot.sequence) return snapshot;
@@ -302,6 +293,9 @@ function App() {
   const [usageConversationTarget, setUsageConversationTarget] = useState(null);
   const viewTarget = useRef('overview');
   const shownView = useRef('overview');
+  const resumedScroll = useRef(null);
+  const canPark = ['overview', 'diagnostics'].includes(view) ||
+    (view === 'settings' && ['general', 'widget', 'updates'].includes(settingsSection));
   function remember(input) {
     api
       .call("ui-preferences", input)
@@ -327,8 +321,9 @@ function App() {
   function openProvider(id) {
     setProviderTarget(id);
     viewTarget.current = 'providers';
-    const direction = shownView.current === 'providers' ? 'forward' : pageMotion(shownView.current, 'providers');
-    transitionUI(() => { setViewLocal('providers'); setProviderDetail(id); shownView.current = 'providers'; }, { direction });
+    setViewLocal('providers');
+    setProviderDetail(id);
+    shownView.current = 'providers';
     remember({ view: 'providers' });
   }
   useEffect(
@@ -340,16 +335,38 @@ function App() {
     [],
   );
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }, [view, settingsSection]);
+    if (!state) return;
+    window.scrollTo({ top: resumedScroll.current ?? 0, behavior: "instant" });
+    resumedScroll.current = null;
+  }, [!!state, view, settingsSection]);
+  useEffect(() => {
+    if (!api || !canPark || busy || connectionRequest) return;
+    let timer;
+    const stop = api.onWindowState(next => {
+      clearTimeout(timer);
+      if (!next.visible && !next.minimized) {
+        timer = setTimeout(() => {
+          if (!document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]')) {
+            void api.call('window-park', { view, settingsSection, scrollTop: window.scrollY }).catch(() => {});
+          }
+        }, 1200);
+      }
+    });
+    return () => { stop();clearTimeout(timer); };
+  }, [canPark, busy, connectionRequest, view, settingsSection]);
   useEffect(() => {
     if (!api) return;
+    loadRustFrontend().then(setFrontend, error => setFrontendError(error.message));
     api
       .call("snapshot")
       .then((next) => {
+        const resume = next.resumeWindow;
+        const firstView = resume?.view || 'overview';
+        resumedScroll.current = resume?.scrollTop ?? null;
         setState((current) => latestSnapshot(current, next));
-        setViewLocal("overview");
-        shownView.current = 'overview';
+        setViewLocal(firstView);
+        if (resume?.settingsSection) setSettingsSection(resume.settingsSection);
+        shownView.current = viewTarget.current = firstView;
         setClientTargetLocal(next.preferences.client);
       })
       .catch((e) => setToast({ error: true, message: e.message }));
@@ -375,8 +392,7 @@ function App() {
           message: `已导入 ${r.providers} 个供应商、${r.models} 个模型`,
         });
       const next = await api.call("snapshot");
-      if (key === 'usage-options') transitionUI(() => setState(current => latestSnapshot(current, next)));
-      else setState((current) => latestSnapshot(current, next));
+      setState((current) => latestSnapshot(current, next));
       return r;
     } catch (e) {
       setToast({
@@ -398,7 +414,15 @@ function App() {
         <p>此界面通过本机桌面通道管理路由，不提供网页管理入口。</p>
       </div>
     );
-  if (!state)
+  if (frontendError)
+    return (
+      <div className="loading" role="alert">
+        <AlertCircle size={26} />
+        <h2>ASS 界面组件加载失败</h2>
+        <p>{frontendError}</p>
+      </div>
+    );
+  if (!state || !frontend)
     return (
       <div className="loading">
         <Loader2 className="spin" />
@@ -407,7 +431,7 @@ function App() {
     );
   const officialSource = state.modelSources?.find(source => source.id === 'official');
   const providers = officialSource ? [officialSource, ...state.providers] : state.providers;
-  const title = NAVIGATION.find(([id]) => id === view)?.[2];
+  const title = frontend.navigationLabel(view);
   const brand = <InteractiveBrand>
     <AssLogo interactive />
     <div><div className="brand-title"><strong className="brand-wordmark" aria-label="ASS"><span className="brand-letter" data-letter="A">A</span><span className="brand-letter" data-letter="S">S</span><span className="brand-letter" data-letter="S">S</span></strong>
@@ -432,63 +456,27 @@ function App() {
         e.currentTarget.dataset.input = "keyboard";
       }}
     >
-      {api.windowChrome && <header className="window-chrome" aria-label="应用顶栏">{brand}<WindowControls onError={(message) => setToast({ error: true, message })} /></header>}
-      <aside className="sidebar">
-        {!api.windowChrome && brand}
-        <div className="nav-label">工作空间</div>
-        <nav aria-label="主导航">
-          {NAVIGATION.map(([id, Icon, label]) => (
-            <button
-              key={id}
-              className={view === id ? "active" : ""}
-              aria-current={view === id ? "page" : undefined}
-              onClick={() => {
-                if (id === "conversations" && view !== id) setUsageConversationTarget(null);
-                setView(id);
-              }}
-            >
-              <Icon size={21} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <section
-            className={
-              "sidebar-service" + (!state.service.running ? " stopped" : "")
-            }
-            aria-label="路由服务状态"
-          >
-            <div className="sidebar-service-heading" role="status">
-              <span className="status-dot" aria-hidden="true" />
-              <strong>
-                {state.service.running ? "路由服务已就绪" : "路由服务已停止"}
-              </strong>
-            </div>
-            <span className="mono">127.0.0.1:{state.service.port}</span>
-            <small>
-              {state.service.running
-                ? "HTTP · 本机路由"
-                : "当前请求无法经由 ASS 转发"}
-            </small>
-            <Button icon={Settings2} onClick={() => setView("clients")}>
-              管理客户端接入
-            </Button>
-          </section>
-        </div>
-      </aside>
+      <RustChrome runtime={frontend} windowChrome={!!api.windowChrome} brand={brand} view={view} service={state.service}
+        onNavigate={id => {
+          if (id === 'conversations' && view !== id) setUsageConversationTarget(null);
+          setView(id);
+        }}
+        onManage={() => setView('clients')}
+        onError={message => setToast({ error: true, message })} />
       <main>
         <h1 className="page-heading-accessible">{title}</h1>
         {state.startupError && (
           <div className="error-box">{state.startupError}</div>
         )}
         {state.nativeScanError && <div role="status" className="error-box">{state.nativeScanError}</div>}
-        {view !== "settings" && (
+        {view !== "settings" && state.updates.notify && (
+          <Suspense fallback={null}>
           <UpdateBanner
             updates={state.updates}
             act={act}
             onView={() => { setSettingsSection('updates'); setView('settings'); }}
           />
+          </Suspense>
         )}
         <div className="page-content">{view === "overview" ? (
           <Overview
@@ -503,16 +491,19 @@ function App() {
             <RequestMonitor state={state} onPreferences={requestMonitor => remember({ requestMonitor })} />
           </Suspense>
         ) : view === "providers" ? (
-          <Providers
-            {...{ state, providers, act, busy }}
-            activeProvider={providerDetail}
-            onOpenProvider={(id) => {
-              setProviderTarget(id);
-              transitionUI(() => setProviderDetail(id), { direction: 'forward' });
-            }}
-            onBack={() => transitionUI(() => setProviderDetail(null), { direction: 'back' })}
-          />
+          <Suspense fallback={<div className="empty"><Loader2 className="spin" /><p>读取供应商与模型…</p></div>}>
+            <Providers
+              {...{ state, providers, act, busy }}
+              activeProvider={providerDetail}
+              onOpenProvider={(id) => {
+                setProviderTarget(id);
+                setProviderDetail(id);
+              }}
+              onBack={() => setProviderDetail(null)}
+            />
+          </Suspense>
         ) : view === "clients" ? (
+          <Suspense fallback={<div className="empty" role="status">读取客户端与账户…</div>}>
           <Clients
             {...{ state, act, busy }}
             onManage={setConnectionRequest}
@@ -525,6 +516,7 @@ function App() {
               setView("conversations");
             }}
           />
+          </Suspense>
         ) : view === "conversations" ? (
           <Suspense fallback={<div className="empty"><Loader2 className="spin" /><p>读取对话管理…</p></div>}>
             <Conversations state={state} initialHarness={conversationTarget} initialSelection={usageConversationTarget}
@@ -532,12 +524,15 @@ function App() {
               onClient={(id) => { setClientTarget(id); setView("clients"); }} />
           </Suspense>
         ) : view === "settings" ? (
+          <Suspense fallback={<div className="empty" role="status">读取设置…</div>}>
           <Settings {...{ state, act, busy, remember }} section={settingsSection} setSection={setSettingsSection} />
+          </Suspense>
         ) : (
           <Diagnostics {...{ state, providers, act, busy }} />
         )}</div>
       </main>
       {connectionRequest && (
+        <Suspense fallback={null}>
         <ConnectionDialog
           state={state}
           request={connectionRequest}
@@ -550,6 +545,7 @@ function App() {
               .catch(() => {});
           }}
         />
+        </Suspense>
       )}
       <Presence show={!!toast}>
       {toast && (

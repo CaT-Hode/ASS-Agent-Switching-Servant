@@ -4,17 +4,9 @@ const crypto = require("node:crypto");
 const { atomic, prepareConfig } = require("./config.cjs");
 const { IDS: LEGACY_IDS, hash, hashFile } = require("./injection-files.cjs");
 const { previewInjection } = require('./injection-preview.cjs');
+const { CLIENT_NAMES: NAMES } = require('./client-registry.cjs');
 // New native clients do not belong to the legacy proxy-file allowlist.
 const IDS = [...LEGACY_IDS, "kimi", "zcode"];
-const NAMES = {
-  codex: "Codex",
-  claude: "Claude Code",
-  opencode: "OpenCode",
-  pi: "pi",
-  dsh: "DeepSeek Harness",
-  kimi: "Kimi Code",
-  zcode: "ZCode",
-};
 class Connections {
   constructor({
     dataDir,

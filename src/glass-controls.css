@@ -1,0 +1,182 @@
+:root {
+  --ass-control-clear: light-dark(rgb(127 150 137 / .10), rgb(155 181 166 / .09));
+  --ass-control-hover: light-dark(rgb(106 142 122 / .17), rgb(151 199 174 / .16));
+  --ass-control-pressed: light-dark(rgb(106 142 122 / .24), rgb(151 199 174 / .22));
+  --ass-control-line: light-dark(rgb(62 89 74 / .20), rgb(201 225 212 / .19));
+  --ass-control-glint: inset 0 1px 0 light-dark(rgb(248 253 250 / .27), rgb(232 247 240 / .075));
+  --ass-control-sheen: light-dark(rgb(242 249 245 / .22), rgb(220 238 229 / .06));
+  --ass-control-primary: light-dark(#295641, #b7dac7);
+}
+
+.app-shell .button:not(.ass-glass-button) {
+  background: var(--ass-control-clear);
+  border-color: var(--ass-control-line);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell .button.primary:not(.ass-glass-button) {
+  background: var(--ass-control-hover);
+  color: var(--ass-control-primary);
+  font-weight: 650;
+}
+.app-shell .button.danger {
+  color: light-dark(#9c2738, #ffb0b9);
+}
+.app-shell :is(.button, .icon-button, .text-button, .modal-close):hover:not(:disabled) {
+  background: var(--ass-control-hover);
+}
+.app-shell :is(.button, .icon-button, .text-button, .modal-close):active:not(:disabled) {
+  background: var(--ass-control-pressed);
+}
+.app-shell .icon-button {
+  background: var(--ass-control-clear);
+}
+.app-shell :is(.modal-close, .ass-compact-menu-trigger) {
+  border: 1px solid var(--ass-control-line);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell .toast button {
+  border-radius: 50%;
+  background: rgb(255 255 255 / .10);
+}
+.app-shell .toast button:hover {
+  background: rgb(255 255 255 / .22);
+}
+.app-shell :is(.usage-refresh-button, .overview-quota-pin, .supplier-quota-refresh, .usage-drill-trigger, .ass-glass-quiet) {
+  background: var(--ass-control-clear);
+  border-color: var(--ass-control-line);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell :is(.usage-refresh-button, .overview-quota-pin, .supplier-quota-refresh, .usage-drill-trigger, .ass-glass-quiet):is(:hover, [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) {
+  background: var(--ass-control-hover);
+}
+.app-shell :is(.usage-drill-trigger, .ass-glass-quiet) {
+  border: 1px solid var(--ass-control-line);
+  border-radius: 8px;
+  padding-inline: 9px;
+}
+.app-shell .usage-group:where(:hover, :focus-visible) {
+  background: var(--ass-control-hover);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell :is(.settings-select, .settings-range-number, select) {
+  background-color: var(--ass-control-clear);
+  border-color: var(--ass-control-line);
+}
+.app-shell :is(.settings-range-lens, .settings-switch-lens, .theme-toggle) {
+  box-shadow: var(--ass-control-glint), 0 2px 8px #0002;
+}
+/* A small highlight painted with the existing switch track and thumb. */
+.app-shell :is(.provider-injection-switch, .connection-pill-track, .project-switch-track, .settings-switch-rail) {
+  background-image: linear-gradient(150deg, rgb(255 255 255 / .12), transparent 66%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .14), inset 0 -1px 0 rgb(0 0 0 / .14);
+}
+.app-shell :is(.provider-injection-switch, .connection-toggle, .project-sync-switch):not(:disabled):hover {
+  --ass-switch-glint: .29;
+}
+.app-shell :is(.provider-injection-switch, .connection-pill-track, .project-switch-track) > i {
+  background-image: linear-gradient(155deg, rgb(255 255 255 / var(--ass-switch-glint, .16)), rgb(116 153 133 / .16));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .46), 0 1px 3px rgb(0 0 0 / .18);
+}
+.app-shell .settings-switch-fill {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .32), inset 0 -1px 2px rgb(116 153 133 / .17);
+}
+.app-shell :is(details > summary, .ass-glass-disclosure, .monitor-model-button, .account-row, .connection-state-text):is(:hover, :focus-visible),
+.app-shell :is(details[open] > summary, .ass-glass-disclosure[aria-expanded="true"], .monitor-model-button[aria-expanded="true"]) {
+  background: var(--ass-control-clear);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell :is(details > summary, .ass-glass-disclosure, .account-row, .connection-state-text):hover:not(:disabled) {
+  background: var(--ass-control-hover);
+}
+
+.ass-glass-lens {
+  position: relative;
+  isolation: isolate;
+}
+.ass-glass-lens::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--ass-lens-width, 0);
+  height: var(--ass-lens-height, 0);
+  transform: translate(var(--ass-lens-x, 0), var(--ass-lens-y, 0));
+  border: 1px solid var(--ass-control-line);
+  border-radius: 9px;
+  background: var(--ass-control-hover);
+  box-shadow: var(--ass-control-glint);
+  pointer-events: none;
+  opacity: 0;
+  z-index: -1;
+  transition: transform 170ms var(--ass-menu-ease), width 170ms var(--ass-menu-ease), height 170ms var(--ass-menu-ease);
+}
+.ass-glass-lens[data-glass-selected]::before { opacity: 1; }
+.app-shell :is(.sidebar, .settings-layout) .ass-glass-lens > button[aria-current="page"] {
+  background: transparent;
+  box-shadow: none;
+}
+.sidebar > nav.ass-glass-lens > button.active::before { content: none; }
+.app-shell .window-controls > button:hover:not(:last-child) {
+  background: var(--ass-control-hover);
+  box-shadow: var(--ass-control-glint);
+}
+.app-shell .window-controls > button:active:not(:last-child) {
+  background: var(--ass-control-pressed);
+}
+
+/* Keep keyboard feedback inside the control, including the vendored kit's ring helpers. */
+.app-shell :is(button, input, textarea, select, summary, [role="switch"], [role="combobox"], [role="slider"], [role="option"], [role="menuitem"]):focus-visible {
+  outline-width: 0;
+  --tw-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
+}
+.app-shell :is(button, summary, [role="switch"], [role="combobox"], [role="slider"]):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.app-shell button.ass-refresh-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--ass-refresh-size, 32px);
+  height: var(--ass-refresh-size, 32px);
+  padding: 0;
+  border: 1px solid var(--ass-control-line);
+  border-radius: 50%;
+  color: var(--ink);
+  background: linear-gradient(155deg, var(--ass-control-sheen), transparent 72%), var(--ass-control-clear);
+  box-shadow: var(--ass-control-glint);
+  transition: transform 220ms cubic-bezier(.23, 1, .32, 1), background-color 140ms ease;
+}
+.app-shell button.ass-refresh-button:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--ass-control-hover); }
+.app-shell button.ass-refresh-button:not(:disabled, [aria-disabled="true"]):active { transform: scale(.93); }
+.app-shell button.ass-refresh-button[aria-busy="true"] { color: var(--accent); }
+.app-shell button.usage-refresh-button { --ass-refresh-size: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell button.ass-refresh-button { transition: none; }
+  .app-shell button.ass-refresh-button:is(:active, :hover) { transform: none; }
+  .app-shell button.ass-refresh-button .spin { animation: none; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --ass-control-clear: light-dark(#f0f3f1, #303633);
+    --ass-control-hover: light-dark(#edf5ef, #36443d);
+    --ass-control-pressed: light-dark(#dbe9de, #425249);
+    --ass-control-line: currentColor;
+  }
+}
+@media (forced-colors: active) {
+  .app-shell :is(.provider-injection-switch, .connection-pill-track, .project-switch-track, .settings-switch-rail, .settings-switch-fill),
+  .app-shell :is(.provider-injection-switch, .connection-pill-track, .project-switch-track) > i {
+    background-image: none;
+    box-shadow: none;
+  }
+  .app-shell :is(.button, .icon-button, .modal-close) { border: 1px solid ButtonText; }
+  .app-shell :is(.sidebar, .settings-layout) .ass-glass-lens > button[aria-current="page"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

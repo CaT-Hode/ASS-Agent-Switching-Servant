@@ -1,0 +1,33 @@
+Client icon sources
+
+- Codex, Claude, OpenCode, Kimi and Antigravity. Borderless vector marks from @lobehub/icons-static-svg 1.107.0, https://github.com/lobehub/lobe-icons. See the LobeHub MIT license in provider-icons.txt in the packaged notices, or ../providers/LICENSE.txt in the source tree.
+- pi. Color app mark from https://github.com/earendil-works/pi/blob/00ba0b04dd87c8b7b7db5b7c0434d327ff8f9c88/apps/p4-mac/App/AppIcon.icon/Assets/pi-logo-on-light.svg.
+- DeepSeek Harness. The Windows desktop icon uses the DeepSeek blue variant of https://github.com/deepseek-ai/deepseek-harness/blob/aa8262ec091698bae9a6b04773a6b5b06ad4aef2/apps/web/public/favicon.svg.
+- ZCode. Vector outline of the standalone glyph from the product favicon at https://zcode.z.ai/.
+- FreeHand. README logo from https://github.com/microsoft/FreeHand. See freehand-LICENSE.txt.
+
+Product names and marks belong to their respective owners.
+
+MIT License for OpenCode, pi and DeepSeek Harness assets
+
+Copyright (c) 2025 opencode
+Copyright (c) 2026 Earendil Inc.
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

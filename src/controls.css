@@ -140,14 +140,3 @@
   height: 21px;
   margin: 8px 0 21px;
 }
-.balance-strip > div {
-  flex-wrap: wrap;
-}
-.balance-strip strong {
-  max-width: 590px;
-  font-size: 14px;
-  line-height: 1.7;
-}
-.model-efforts {
-  gap: 4px;
-}

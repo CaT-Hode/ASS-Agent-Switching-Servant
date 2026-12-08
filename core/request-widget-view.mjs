@@ -125,15 +125,19 @@ export class WidgetRequests {
     // Each completed row rests in place for 15 s (reusable by incoming requests)
     // and then leaves independently so newer requests never trap older completed rows.
     this.slots = this.slots.filter(slot => slot.finished === null || now - slot.finished < 15000);
-    return this.slots.map(({ id, row }) => ({ id, model: usageModelName(row.model, row.client), rawModel: row.model,
-      provider: widgetProviderName(row.source), client: row.client, inProgress: !!row.inProgress,
-      phase: row.phase, ok: row.taskOk ?? row.ok, ms: row.ms,
-      tps: known(row.tps) ? row.tps : null, endToEndTps: known(row.endToEndTps) ? row.endToEndTps : null,
-      estimated: row.tpsEstimated === true, shortSample: shortVisibleSample(row),
-      cache: known(row.usage?.inputTokens) && row.usage.inputTokens > 0 && known(row.usage?.cacheReadTokens)
-        ? Math.min(100, row.usage.cacheReadTokens / row.usage.inputTokens * 100) : null,
-      input: row.usage?.inputTokens, output: row.usage?.outputTokens, error: row.error,
-    }));
+    return this.slots.map(({ id, row }) => {
+      const outcome = row.taskOk ?? row.ok;
+      return { id: String(id), model: usageModelName(row.model, row.client), rawModel: row.model,
+        provider: widgetProviderName(row.source), client: typeof row.client === 'string' ? row.client : null,
+        inProgress: !!row.inProgress, phase: typeof row.phase === 'string' ? row.phase : null,
+        ok: typeof outcome === 'boolean' ? outcome : null, ms: Number.isFinite(row.ms) ? row.ms : null,
+        tps: known(row.tps) ? row.tps : null, endToEndTps: known(row.endToEndTps) ? row.endToEndTps : null,
+        estimated: row.tpsEstimated === true, shortSample: shortVisibleSample(row),
+        cache: known(row.usage?.inputTokens) && row.usage.inputTokens > 0 && known(row.usage?.cacheReadTokens)
+          ? Math.min(100, row.usage.cacheReadTokens / row.usage.inputTokens * 100) : null,
+        input: row.usage?.inputTokens, output: row.usage?.outputTokens, error: row.error ? String(row.error) : null,
+      };
+    });
   }
 }
 export function todayHeatmap(usage, requests, now) {

@@ -4,6 +4,7 @@ import { ElapsedTime, QuotaResetTime } from "./diagnostic-time.jsx";
 import { exactTime } from "./relative-time.mjs";
 import { UsageMeter } from './usage-meter.jsx';
 import { AccountPlan } from './account-profile.jsx';
+import { GlassFormSelect } from './glass-form-select.jsx';
 import { groupQuotaWindows, quotaAmounts, quotaAmountText } from './usage-view.mjs';
 const api = window.ass;
 export const quotaAccountCaption = (account) =>
@@ -84,8 +85,8 @@ export function useSupplierQuota(p, state) {
 }
 
 export function SupplierQuotaRefresh({ name, quota }) {
-  return quota.queryable && <button type="button" className="model-icon supplier-quota-refresh"
-    aria-label={name + " 刷新额度"} title="刷新额度" disabled={quota.loading} onClick={quota.refresh}>
+  return quota.queryable && <button type="button" className="model-icon supplier-quota-refresh ass-refresh-button"
+    aria-label={name + " 刷新额度"} title="刷新额度" disabled={quota.loading} aria-busy={quota.loading} onClick={quota.refresh}>
     <RefreshCw size={14} className={quota.loading ? "spin" : undefined} />
   </button>;
 }
@@ -106,26 +107,22 @@ export function SupplierQuota({ p, quota, accountInHeader }) {
       {!accountInHeader && <div className="supplier-quota-heading">
         {account && <AccountPlan account={account} />}
         {accounts.length > 1 ? (
-          <select
-            aria-label={p.name + " 额度账户"}
+          <GlassFormSelect
+            className="supplier-quota-select"
+            label={p.name + " 额度账户"}
             value={account.id}
             title="仅选择展示额度的账户，不切换客户端登录"
-            onChange={async (e) => {
+            options={accounts.map(a => ({ value: a.id, label: quotaAccountCaption(a) }))}
+            onValueChange={async (value) => {
               try {
                 await api.call("ui-preferences", {
-                  quotaAccounts: { [p.id]: e.target.value },
+                  quotaAccounts: { [p.id]: value },
                 });
               } catch {
                 setError("账户展示选择保存失败");
               }
             }}
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {quotaAccountCaption(a)}
-              </option>
-            ))}
-          </select>
+          />
         ) : (
           <span
             className="quota-account"

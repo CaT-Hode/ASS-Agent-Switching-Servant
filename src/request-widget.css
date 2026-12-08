@@ -3,5 +3,11 @@
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 body { user-select: none; color: #f0edf6; font-size: 11.5px; -webkit-font-smoothing: antialiased; }
 .widget-panel:focus { outline: none; }
-.widget-context-menu { position: fixed; inset: auto; z-index: 6; min-width: 136px; margin: 0; }
+.widget-context-menu {
+  position: fixed;
+  inset: auto;
+  z-index: 6;
+  transform-origin: var(--ass-menu-origin, center);
+  --ass-menu-material: none;
+}
 .widget-context-menu[data-theme="light"] { color-scheme: light; }

@@ -49,6 +49,9 @@ SKILL.md
 /scripts/*-qa.cjs
 native/build/
 native/bin/
+frontend-rust/.generated/
+frontend-rust/target/
+desktop-rust/target/
 *.pem
 *.key
 *.pfx

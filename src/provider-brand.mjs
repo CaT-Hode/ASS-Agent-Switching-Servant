@@ -34,20 +34,20 @@ const aliases = {
   bytedance: "doubao",
   tencent: "hunyuan",
 };
-const harnessBrands = {
-  codex: "openai",
-  claude: "anthropic",
-  opencode: "opencode",
-  dsh: "deepseek",
-  pi: "pi",
-  kimi: "kimi",
-  zcode: "zai",
-  antigravity: "antigravity",
-  freehand: "freehand",
+const harnessLogos = {
+  codex: "codex.svg",
+  claude: "claude.svg",
+  opencode: "opencode.svg",
+  dsh: "dsh.svg",
+  pi: "pi.svg",
+  kimi: "kimi.svg",
+  zcode: "zcode.svg",
+  antigravity: "antigravity.svg",
+  freehand: "freehand.svg",
 };
 
 export function harnessLogo(id) {
-  return Object.hasOwn(harnessBrands, id) ? `./providers/${harnessBrands[id]}.svg` : null;
+  return Object.hasOwn(harnessLogos, id) ? `./clients/${harnessLogos[id]}` : null;
 }
 
 export function providerBrand(p, service) {

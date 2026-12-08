@@ -1,3 +1,4 @@
+const desktop = require('./runtime.cjs');
 const {
   app,
   BrowserWindow,
@@ -7,11 +8,10 @@ const {
   session,
   Tray,
   Menu,
-  nativeImage,
   nativeTheme,
   shell,
   clipboard,
-} = require("electron");
+} = desktop;
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -130,18 +130,19 @@ else
     "userData",
     path.join(app.getPath("appData"), "AI Switch Servant"),
   );
-// Resolve inherited MSIX virtualization before Chromium loads its encryption key
-// or any ASS store is opened. All normal launches must use the same profile.
+// Resolve inherited MSIX virtualization before opening the encrypted profile.
 try {
   if (require('../core/windows-profile.cjs').ensureDesktopProfile({
     directory: app.getPath('userData'), explicit: !!process.env.ASS_DATA_DIR || !!(testMode && customData),
-  })) app.exit(0);
+    ...(app.desktopExecutable ? { executable: app.desktopExecutable, args: process.argv.slice(2) } : {}),
+  })) {
+    app.exit(0);
+    return;
+  }
 } catch (error) {
-  dialog.showErrorBox('ASS 数据目录', error.message);
-  app.exit(1);
+  void dialog.showErrorBox('ASS 数据目录', error.message).finally(() => app.exit(1));
+  return;
 }
-app.setName("ASS");
-app.setAppUserModelId("local.ass.desktop");
 const { ProtocolNegotiation } = require("../core/protocol-negotiation.cjs");
 let protocols;
 let window,
@@ -202,7 +203,6 @@ const diagnosticBatch = new DiagnosticBatch({
     push();
   },
 });
-const iconPath = path.join(__dirname, "../public/ass-app-icon.png");
 let systemSession, directSession, testFetch;
 let scopedDns;
 const servicePort =
@@ -624,6 +624,7 @@ function buildSnapshot() {
     injection: { models: freehand.binary || freehand.configured
       ? injectionCatalog('freehand', harnesses.effectiveProviders('freehand')) : [] },
   }] : clientState.clients;
+  const protocolResults = protocols?.public();
   return {
     ...publicState,
     nativeScanError: clients.error,
@@ -640,7 +641,10 @@ function buildSnapshot() {
     wslSync: wsl,
     requestWidget: requestWidget?.public(),
     widgetQuotaChoices: widgetQuotaWindows.map(choice => ({ id: choice.id, ...currentWidgetQuotaBar(choice, now) })),
-    claudeDesktop: (() => { try { return claudeDesktop.status(proxyConfig.clients.claude?.localToken, servicePort); }
+    claudeDesktop: (() => { try {
+      const applied = proxyConfig.clients.claude;
+      return claudeDesktop.status(applied?.localToken, servicePort, applied?.providers);
+    }
       catch (error) { return { configured: false, owned: false, current: false, conflict: true, error: error.message }; } })(),
     antigravity: {
       hook: testMode ? { installed: false, enabled: false, file: "", error: "" } : agyHookStatus(),
@@ -674,8 +678,8 @@ function buildSnapshot() {
     providerModels,
     modelDirectoryJobs: modelDirectory.jobs(),
     modelDirectoryRevisions: modelDirectory.revisions,
-    capabilities: { ...protocols?.public(), ...capabilities },
-    protocolResults: protocols?.public(),
+    capabilities: { ...protocolResults, ...capabilities },
+    protocolResults,
     protocolJobs: protocols?.progress(),
     protocolError: protocols?.error,
     capabilityJobs,
@@ -702,12 +706,7 @@ const requestActivityPublisher = new SnapshotPublisher({ canSend: canPublish,
 function push() { publisher.push(); }
 function register(name, handler, { publishes = true } = {}) {
   ipcMain.handle("ass:" + name, async (event, ...args) => {
-    const url = event.senderFrame?.url || "";
-    if (
-      !window ||
-      event.sender !== window.webContents ||
-      !url.startsWith("file://")
-    )
+    if (!window || event.sender !== window.webContents)
       throw new Error("Invalid caller");
     let result;
     try {
@@ -716,7 +715,8 @@ function register(name, handler, { publishes = true } = {}) {
       // configuration. Connection preview/apply is the explicit commit point.
       return result;
     } finally {
-      if ((name === "snapshot" || name === "client-refresh") && result?.sequence) publisher.publish(result);
+      if (name === "snapshot" && result?.sequence) publisher.clear();
+      else if (name === "client-refresh" && result?.sequence) publisher.publish(result);
       else if (result?.snapshot?.sequence) publisher.publish(result.snapshot);
       else if (publishes) push();
     }
@@ -1007,7 +1007,7 @@ async function codexWorkspaceLaunchOptions() {
       throw Error('存在官方服务环境覆盖，未改用 ASS 中转');
   return codexWorkspaceRelay.start();
 }
-let windowStateSequence = 0;
+let windowStateSequence = 0, parkedView, parkedBounds;
 function publishWindowState() {
   if (!window || window.isDestroyed()) return;
   const state = { ...require('../core/window-controls.cjs').windowState(window), sequence: ++windowStateSequence };
@@ -1016,6 +1016,10 @@ function publishWindowState() {
 }
 nativeTheme.on("updated", syncWindowTheme);
 function showWindow() {
+  if (window?.parking) {
+    void window.parking.then(showWindow, showWindow);
+    return;
+  }
   if (window) {
     window.show();
     window.focus();
@@ -1027,34 +1031,16 @@ function showWindow() {
     minWidth: 1100,
     minHeight: 740,
     title: "ASS · 模型随你切",
-    icon: iconPath,
     backgroundColor: windowChrome().color,
     autoHideMenuBar: true,
     ...(process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: false } : {}),
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-    },
+    ...parkedBounds,
   });
-  if (process.platform === "win32") {
-    // Keep taskbar identity explicit when a versioned installation is replaced.
-    window.setAppDetails({
-      appId: "local.ass.desktop",
-      appIconPath: app.isPackaged ? process.execPath : path.join(__dirname, "../assets/ass.ico"),
-      appIconIndex: 0,
-      relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`,
-      relaunchDisplayName: "ASS",
-    });
-  }
   window.loadFile(path.join(__dirname, "../dist/index.html"));
   window.on("show", push);
   window.on("restore", push);
   for (const event of ['maximize', 'unmaximize', 'minimize', 'restore', 'focus', 'blur', 'show', 'hide'])
     window.on(event, publishWindowState);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.on("close", (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -1093,6 +1079,10 @@ function finishDirectExit() {
 }
 function requestExit() {
   if (quitting) return;
+  if (window?.parking) {
+    void window.parking.then(requestExit, requestExit);
+    return;
+  }
   try {
     if (exitStatus().canDirectExit) {
       connections.directExit(true, finishDirectExit);
@@ -1220,7 +1210,7 @@ else {
       nativeConfig = new NativeConfig(dataDir, safeStorage, harnesses);
       harnesses.options.nativeConfig = nativeConfig;
       claudeDesktop = new ClaudeDesktopGateway(dataDir, testMode
-        ? { directory: path.join(dataDir, "claude-desktop"), policyReader: () => ({}) } : {});
+        ? { directory: path.join(dataDir, "claude-desktop"), policyReader: () => ({}) } : { onPolicyChange: push });
       const codexOfficialAuth = new (require('../core/codex-official-auth.cjs').CodexOfficialAuth)(codexDir);
       proxyConfig = new ProxyConfig(dataDir, safeStorage, harnesses, store, config, claudeDesktop, {
         hasCodexLogin: () => codexOfficialAuth.hasChatGptLogin(),
@@ -1307,6 +1297,8 @@ else {
         }),
       });
       wslSync = new WslSync({ dataDir, crypto: safeStorage, port: servicePort, onChange: push,
+        // An isolated Windows profile shares the user's Linux home unless it opts in.
+        enableDetectedByDefault: !process.env.ASS_DATA_DIR,
         startRouter: () => router.start(servicePort),
         sources: () => windowsSources({ proxyConfig, nativeConfig, config, connections, router,
           freehandProviders: wslSync?.enabled('freehand') ? harnesses.effectiveProviders('freehand') : [] }) });
@@ -1417,7 +1409,7 @@ else {
         catch (error) { startupError = [startupError,'Codex 官方服务中转未恢复：'+error.message].filter(Boolean).join('；'); }
       }
       if (!testMode) wslSync.start();
-      requestWidget = new RequestWidget({ electron: require('electron'), preferences,
+      requestWidget = new RequestWidget({ electron: desktop, preferences,
         model: await import('../core/request-widget-view.mjs'),
         read: () => ({ active: liveMonitorSnapshot(),
           history: { rows: requestHistory.rows, revision: requestHistory.revision },
@@ -1429,10 +1421,30 @@ else {
         refreshWidgetQuotaChoices();
         requestWidget.open();
       }
-      register("snapshot", () => snapshot());
+      register("snapshot", () => {
+        const current = snapshot();
+        if (!parkedView) return current;
+        const resumeWindow = parkedView;
+        parkedView = null;
+        return { ...current, resumeWindow };
+      });
+      register('window-park', async (state) => {
+        if (quitting || window.isVisible() || window.parking || connections.busy ||
+            !['overview', 'diagnostics', 'settings'].includes(state?.view)) return false;
+        const current = window;
+        parkedView = { view: state.view, settingsSection: state.settingsSection, scrollTop: state.scrollTop };
+        const [x, y] = current.getPosition(), [width, height] = current.getContentSize();
+        parkedBounds = width >= 1100 && height >= 740 ? { x, y, width, height, maximized: current.isMaximized() } : undefined;
+        try { await current.park();return true; }
+        catch (error) {
+          parkedView = parkedBounds = undefined;
+          throw error;
+        }
+      }, { publishes: false });
       register('request-widget', input => requestWidget.configure(input));
-      register('request-monitor', revision => {
-        return { ...requestHistory.snapshot(revision), active: liveMonitorSnapshot(), now: Date.now() };
+      register('request-monitor', (revision, range) => {
+        const now = Date.now();
+        return { ...requestHistory.snapshot(revision, range, now), active: liveMonitorSnapshot(), now };
       }, { publishes: false });
       register("window-action", (action) => {
         require('../core/window-controls.cjs').windowAction(window, action);
@@ -1562,11 +1574,12 @@ else {
         });
         if (result.response === 1) nativeKeys.remove(id);
       });
-      register("native-key-copy", (id) => {
+      register("native-key-copy", async (id) => {
         const secret = nativeKeys.read(id);
-        clipboard.writeText(secret);
-        const timer = setTimeout(() => {
-          if (clipboard.readText() === secret) clipboard.clear();
+        await clipboard.writeText(secret);
+        const timer = setTimeout(async () => {
+          try { if (await clipboard.readText() === secret) await clipboard.clear(); }
+          catch (error) { runtimeHealth?.record('clipboard-clear', error); }
         }, 30000);
         timer.unref();
         return {
@@ -1749,9 +1762,6 @@ else {
         invalidateReports(provider);
         return provider;
       });
-      register("client-model", (id, account, model) =>
-        harnesses.selectModel(id, account, model),
-      );
       register("client-injection", (id, changes) => harnesses.setInjection(id, changes));
       register("client-native-variant", (id, variant) => harnesses.setNativeVariant(id, variant));
       register("client-model-launch", (id, ref) => connections.launch(async () => {
@@ -1770,7 +1780,7 @@ else {
         if (!connections.enabled.claude || !applied?.accountless || !proxyConfig.status("claude", true).applied)
           throw Error("请先完成 Claude Code 的模型接入和无账号配置");
         if (!router.server) await router.start(servicePort);
-        clipboard.writeText(kind === "url"
+        await clipboard.writeText(kind === "url"
           ? `http://127.0.0.1:${servicePort}/clients/claude/models`
           : applied.localToken);
         return { ok: true };
@@ -1801,9 +1811,7 @@ else {
           workspaceOptions: codexWorkspaceLaunchOptions, preview: () => restarter.preview(['codex']),
           openNative: executable => shell.openPath(executable), accountless: !!proxyConfig.clients.codex?.accountless,
         });
-        if (id === "claude" && proxyConfig.clients.claude?.accountless &&
-            (!proxyConfig.status("claude", true).applied ||
-              !claudeDesktop.status(proxyConfig.clients.claude.localToken, servicePort).current))
+        if (id === "claude" && proxyConfig.clients.claude?.accountless && !proxyConfig.status("claude", true).applied)
           throw Error("Claude 桌面版无账号配置尚未同步，请先同步接入后再启动");
         const executable = harnesses.desktop(id);
         if (!executable)
@@ -1996,19 +2004,10 @@ else {
         queueProtocolChecks(id);
         return id;
       });
-      register("delete-provider", async (id) => {
-        const r = await dialog.showMessageBox(window, {
-          type: "warning",
-          message: "移除此供应商和它的模型？",
-          detail: "已保存的 API Key 也将从本应用移除。",
-          buttons: ["取消", "移除"],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (r.response === 1) {
-          store.removeProvider(id);
-          invalidateReports(id);
-        }
+      register("delete-provider", (id, confirmed) => {
+        if (confirmed !== true) throw new Error("请先确认移除供应商");
+        if (store.removeProvider(id)) invalidateReports(id);
+        return { ok: true };
       });
       register("save-model", (provider, model, originalName, expected) => {
         accountTransactions.saveModel(
@@ -2117,15 +2116,8 @@ else {
         queueProtocolChecks(id, name);
       });
       register("balance", balance);
-      register("autostart", (enabled) => {
-        // Launch through a concrete version so changing release/current later
-        // cannot silently start an older package during the next login.
-        const autostartPath = app.isPackaged ? fs.realpathSync.native(process.execPath) : process.execPath;
-        app.setLoginItemSettings({
-          openAtLogin: !!enabled,
-          path: autostartPath,
-          args: app.isPackaged ? ["--hidden"] : [app.getAppPath(), "--hidden"],
-        });
+      register("autostart", async (enabled) => {
+        await app.setLoginItemSettings({ openAtLogin: !!enabled });
         store.state.autoStart = !!enabled;
         store.save();
       });
@@ -2142,8 +2134,7 @@ else {
         atomic(result.filePath, JSON.stringify(config, null, 2));
         return { saved: true, includeSecrets };
       });
-      const image = nativeImage.createFromPath(iconPath);
-      tray = new Tray(image.resize({ width: 24, height: 24 }));
+      tray = new Tray();
       tray.setToolTip("ASS · 模型随你切");
       updateTrayMenu();
       tray.on("double-click", showWindow);
@@ -2207,10 +2198,7 @@ else {
         updates.start();
       }
     })
-    .catch((error) => {
-      dialog.showErrorBox("ASS 启动失败", error.message);
-      app.exit(1);
-    });
+    .catch(error => dialog.showErrorBox("ASS 启动失败", error.message).finally(() => app.exit(1)));
   app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
     if (!quitting && !testMode && connections) {

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ASS",
+  "mainBinaryName": "ASS",
+  "version": "0.8.8",
+  "identifier": "local.ass.desktop",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'",
+      "capabilities": ["desktop"]
+    }
+  },
+  "bundle": { "active": false, "icon": ["../assets/ass.ico"] }
+}

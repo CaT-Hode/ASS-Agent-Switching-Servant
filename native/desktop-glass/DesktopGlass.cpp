@@ -204,8 +204,11 @@ struct Presenter {
         if(!hasFrame.load(std::memory_order_acquire)||!visible.load(std::memory_order_acquire))return;
         if(shown.load(std::memory_order_acquire)&&IsWindowVisible(window))return;
         DpiScope dpi;
-        SetWindowPos(window,owner,x,y,width,height,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
-        shown.store(true,std::memory_order_release);
+        // The paired resize can leave a newly created surface at its allocation
+        // size while its owner is already positioned. Reveal both the viewport
+        // and its placement in the same fallback operation.
+        const bool revealed=SetWindowPos(window,owner,x,y,width,height,SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE;
+        shown.store(revealed,std::memory_order_release);
     }
     HRESULT PresentBackBuffer(){
         if(!visible.load(std::memory_order_acquire))return S_FALSE;

@@ -1,12 +1,16 @@
 const fs = require('node:fs'), path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { requestTps, visibleOutputTokens } = require('./request-metrics.cjs');
-const { emptyStats, addRequestStats, isNativeObservation, requestOK, visibleTps } = require('./request-stats.mjs');
+const { emptyStats, addRequestStats, isNativeObservation, requestOK, requestRangeMs, visibleTps } = require('./request-stats.mjs');
 const { failureDetails } = require('./diagnostic-failure.cjs');
 const { upstreamRequestId } = require('./http-passthrough.cjs');
 const MAX_RECORDS = 200;
+const DAY_MS = 86400000;
 const WRITE_ERROR = '请求历史写入失败，当前运行的监控仍可用，重启后可能缺少记录。';
 const compactStats = stats => Object.fromEntries(Object.entries(stats).filter(([, value]) => value !== 0 && value !== false));
+const dateColumn = "json_extract(bucket, '$.time')";
+// Normalized UTC dates sort in time order. Legacy spellings go through Date.parse.
+const indexedDate = `CASE WHEN strftime('%Y-%m-%dT%H:%M:%fZ', ${dateColumn}) = ${dateColumn} THEN ${dateColumn} END`;
 // Persist only metrics, routing labels and bounded diagnostic fields.
 function publicRecord(record) {
   if (!record || typeof record.model !== 'string' || !record.model) return null;
@@ -54,8 +58,9 @@ function publicRecord(record) {
 class RequestHistory {
   constructor(dataDir) {
     this.rows = []; this.revision = 0; this.error = ''; this.lastId = 0;
-    this.pending = new Map(); this.dirtyBuckets = new Set();
-    this.archive = new Map(); this.archived = 0; this.archiveView = null;
+    this.pending = new Map(); this.dirtyBuckets = new Map();
+    this.archive = new Map(); this.archived = 0;
+    this.archiveDays = new Set(); this.providers = new Set(); this.clients = new Set();
     const filename = path.join(dataDir, 'request-history.sqlite');
     try {
       this.db = new DatabaseSync(filename);
@@ -66,10 +71,6 @@ class RequestHistory {
           const row = isNativeObservation(stored) ? publicRecord(stored) : stored;
           if (row) this.rows.push(row);
           this.lastId = id;
-        }
-        for (const { key, bucket } of this.db.prepare('SELECT key, bucket FROM archive ORDER BY rowid').iterate()) {
-          const value = JSON.parse(bucket);
-          this.archive.set(key, value); this.archived += value.stats.calls;
         }
       } else if (version === 0) {
         this.readLegacy(dataDir);
@@ -83,12 +84,12 @@ class RequestHistory {
           for (const [key, bucket] of this.archive) this.saveBucket.run(key, JSON.stringify(bucket));
           this.db.exec('PRAGMA user_version = 1');
         });
-        return;
       } else {
         throw Error('Unsupported request history');
       }
       this.db.exec('PRAGMA synchronous = FULL');
       this.prepareWrites();
+      this.prepareArchive(version);
     } catch {
       this.close();
       this.error = this.archiveReadError || WRITE_ERROR;
@@ -109,13 +110,16 @@ class RequestHistory {
           // and request totals, but do not present the mixed speed as measured.
           stats.tpsSamples = stats.visibleTokens = stats.visibleMs = 0; stats.tpsEstimated = false;
         }
-        this.archive.set(this.archiveKey(bucket), { ...bucket, stats: compactStats(stats) }); this.archived += stats.calls;
+        const normalized = { ...bucket, stats: compactStats(stats) };
+        this.archive.set(this.archiveKey(normalized), normalized); this.archived += stats.calls;
+        this.indexBucket(normalized);
       }
       for (const record of state.rows) { const row = publicRecord(record); if (row) this.accept(row); }
       return;
     } catch (error) {
       if (error.code !== 'ENOENT') {
         this.archive.clear();this.archived = 0;this.rows = [];
+        this.archiveDays.clear();this.providers.clear();this.clients.clear();
         this.archiveReadError = '请求归档无法读取，已保留原文件；当前仅显示可读取的明细。';
         this.error = this.archiveReadError;
       }
@@ -136,17 +140,88 @@ class RequestHistory {
     this.retireRows = this.db.prepare('DELETE FROM tail WHERE id <= ?');
     this.saveBucket = this.db.prepare('INSERT INTO archive (key, bucket) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET bucket = excluded.bucket');
   }
+  prepareArchive(version) {
+    this.readBucket = this.db.prepare('SELECT bucket FROM archive WHERE key = ?');
+    this.readArchive = this.db.prepare('SELECT key, bucket FROM archive ORDER BY rowid');
+    if (version === 1) {
+      try {
+        for (const { bucket } of this.readArchive.iterate()) {
+          const value = JSON.parse(bucket);
+          this.archived += value.stats.calls;
+          this.indexBucket(value);
+        }
+      } catch (error) {
+        // Preserve the readable prefix if a legacy database contains a damaged record.
+        try {
+          for (const { key, bucket } of this.readArchive.iterate()) {
+            const value = JSON.parse(bucket);
+            if (!value?.stats) break;
+            this.archive.set(key, value);
+          }
+        } catch {}
+        throw error;
+      }
+    }
+    try {
+      this.db.exec(`CREATE INDEX IF NOT EXISTS archive_time ON archive (${indexedDate})`);
+      this.readArchiveRange = this.db.prepare(
+        `SELECT rowid, key, bucket FROM archive INDEXED BY archive_time WHERE ${indexedDate} >= ?
+         UNION ALL SELECT rowid, key, bucket FROM archive INDEXED BY archive_time WHERE ${indexedDate} IS NULL
+         ORDER BY rowid`);
+    } catch {
+      // The existing archive is still readable if its optional index cannot be written.
+    }
+    this.archive = null;
+  }
   transaction(write) {
     this.db.exec('BEGIN');
     try { write(); this.db.exec('COMMIT'); }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   close() {
+    this.archive ??= new Map(this.dirtyBuckets);
     this.db?.close(); this.db = null;
   }
   archiveKey(row) {
     return JSON.stringify([row.time, row.model, row.source, row.client, row.ok,
       ...(isNativeObservation(row) ? ['antigravity-native'] : [])]);
+  }
+  indexBucket(bucket) {
+    const time = Date.parse(bucket.time);
+    if (Number.isFinite(time)) this.archiveDays.add(Math.floor(time / DAY_MS));
+    this.providers.add(bucket.source || '未标注');
+    this.clients.add(bucket.client || 'unknown');
+  }
+  archiveFor(range, now) {
+    const duration = requestRangeMs(range);
+    const since = duration ? now - duration : 0, buckets = [], days = new Map();
+    const include = bucket => {
+      if (!duration) { buckets.push(bucket); return; }
+      const time = Date.parse(bucket.time);
+      if (!(time >= since)) return;
+      const day = Math.floor(time / DAY_MS);
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(bucket);
+    };
+    if (this.archive) {
+      for (const bucket of this.archive.values()) include(bucket);
+    } else {
+      const lower = new Date(since);
+      const regularDate = lower.getUTCFullYear() >= 0 && lower.getUTCFullYear() <= 9999;
+      const persisted = duration && regularDate && this.readArchiveRange
+        ? this.readArchiveRange.iterate(lower.toISOString()) : this.readArchive.iterate();
+      const unsaved = this.dirtyBuckets.size ? new Map(this.dirtyBuckets) : null;
+      for (const { key, bucket } of persisted) {
+        include(unsaved?.get(key) ?? JSON.parse(bucket));
+        unsaved?.delete(key);
+      }
+      if (unsaved) for (const bucket of unsaved.values()) include(bucket);
+    }
+    if (duration) for (const day of this.archiveDays) {
+      const matches = days.get(day);
+      if (matches) for (const bucket of matches) buckets.push(bucket);
+    }
+    return buckets;
   }
   accept(row) {
     this.rows.push(row);
@@ -157,37 +232,45 @@ class RequestHistory {
       source: retired.source || '未标注', client: retired.client || 'unknown', ok: requestOK(retired),
       ...(isNativeObservation(retired) ? { protocol: 'antigravity-native' } : {}) };
     const key = this.archiveKey(label);
-    const bucket = this.archive.get(key) || { ...label, stats: {} };
+    let bucket = this.archive ? this.archive.get(key) : this.dirtyBuckets.get(key);
+    if (!bucket && !this.archive) {
+      const saved = this.readBucket.get(key);
+      if (saved) bucket = JSON.parse(saved.bucket);
+    }
+    if (!bucket) {
+      bucket = { ...label, stats: {} };
+      this.indexBucket(bucket);
+    }
     const stats = emptyStats();
     addRequestStats(stats, bucket); addRequestStats(stats, retired);
     bucket.stats = compactStats(stats);
-    this.archive.set(key, bucket); this.archived++; this.archiveView = null;
-    return key;
+    (this.archive ?? this.dirtyBuckets).set(key, bucket);
+    this.archived++;
   }
   append(record) {
     const row = publicRecord(record);
     if (!row) return;
-    const bucket = this.accept(row); this.revision++;
+    this.accept(row); this.revision++;
     if (!this.db) return;
     const id = ++this.lastId, oldest = id - MAX_RECORDS;
     this.pending.set(id, row);
     this.pending.delete(oldest);
-    if (bucket) this.dirtyBuckets.add(bucket);
     try {
       // Deleting the tail and updating the corresponding minute bucket share a commit.
       this.transaction(() => {
         this.retireRows.run(oldest);
         for (const [rowId, value] of this.pending) this.saveRow.run(rowId, JSON.stringify(value));
-        for (const key of this.dirtyBuckets) this.saveBucket.run(key, JSON.stringify(this.archive.get(key)));
+        for (const [key, value] of this.dirtyBuckets) this.saveBucket.run(key, JSON.stringify(value));
       });
       this.pending.clear(); this.dirtyBuckets.clear();
       if (this.error === WRITE_ERROR) this.error = '';
     } catch { this.error = WRITE_ERROR; }
   }
-  snapshot(revision) {
+  snapshot(revision, range, now = Date.now()) {
     const changed = revision !== this.revision;
-    if (changed) this.archiveView ||= [...this.archive.values()];
-    return { rows: changed ? this.rows : undefined, archive: changed ? this.archiveView : undefined,
+    const archive = changed ? this.archiveFor(range, now) : undefined;
+    const labels = changed && range !== undefined ? { providers: [...this.providers], clients: [...this.clients] } : undefined;
+    return { rows: changed ? this.rows : undefined, archive, ...(labels ? { archiveLabels: labels } : {}),
       archived: this.archived, revision: this.revision, error: this.error, limit: MAX_RECORDS };
   }
 }

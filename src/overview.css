@@ -8,26 +8,7 @@
   max-width: 1500px;
 }
 .overview-client-tabs {
-  display: flex;
-  gap: 8px;
   flex-wrap: wrap;
-}
-.overview-client-tabs button {
-  border: 1px solid var(--border);
-  background: light-dark(white, #242424);
-  border-radius: 12px;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-.overview-client-tabs button[aria-pressed="true"] {
-  background: light-dark(#f5f7f6, #363837);
-  border-color: var(--border);
-  color: var(--accent);
 }
 .overview-client-tabs small {
   color: var(--muted);
@@ -51,53 +32,8 @@
   align-items: center;
   gap: 16px;
 }
-.usage-segments {
-  display: inline-flex;
-  gap: 3px;
-  background: light-dark(#f0f4f1, #2f3130);
-  border-radius: 12px;
-  padding: 4px;
-}
-.usage-segments button {
-  border: 0;
-  padding: 7px 14px;
-  border-radius: 9px;
-  color: light-dark(#767676, #b4b4b4);
-  background: transparent;
-  font-weight: 550;
-  transition:
-    background 0.15s,
-    color 0.15s,
-    box-shadow 0.15s;
-}
-.usage-segments button[aria-pressed="true"] {
-  background: light-dark(white, #242424);
-  color: light-dark(#333634, #e7ece9);
-  box-shadow: 0 1px 4px light-dark(#35373616, #00000016);
-}
-.usage-overview button:active {
+.usage-overview button:not(.glass-segments > [role="radio"]):active {
   transform: scale(0.97);
-}
-.usage-refresh-button {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--panel);
-  color: var(--accent);
-  transition: background-color 150ms ease, border-color 150ms ease, transform 160ms cubic-bezier(.23, 1, .32, 1);
-}
-.usage-refresh-button:hover:not([aria-disabled="true"]) {
-  background: var(--subtle);
-  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-.usage-refresh-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .usage-refresh-button[aria-disabled="true"] {
   cursor: default;
@@ -256,7 +192,7 @@
 .heatmap-cell:focus-visible {
   filter: brightness(0.93);
   outline: 2px solid var(--usage-level-3);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 .periodmap-surface {
   max-width: calc(var(--columns) * 28px - 4px);
@@ -703,16 +639,8 @@
   color: var(--muted);
   font-size: 12px;
 }
-.overview-quota-picker select {
-  max-width: 100%;
-  min-height: 30px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 3px 8px;
-  background: light-dark(#fff, #282929);
-  color: inherit;
-  font: inherit;
-}
+.overview-quota-picker .ass-form-glass-select { max-width: 100%; }
+.overview-quota-picker .ass-form-select-trigger { height: 30px; }
 .overview-quota-history {
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -788,7 +716,7 @@
 .overview-quota-history :is(summary, select):focus-visible,
 .overview-reset-credits summary:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .overview-account footer,
 .overview-account-meta {

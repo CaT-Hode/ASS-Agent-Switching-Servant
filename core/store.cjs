@@ -26,8 +26,11 @@ class Store {
     this.writeCatalog();
   }
   reload() {
-    const text = fs.existsSync(this.file) ? fs.readFileSync(this.file, "utf8") : null;
-    if (text === this.persisted) return false;
+    const stat = fs.statSync(this.file, { throwIfNoEntry: false });
+    const stamp = stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    if (stamp && stamp === this.persistedStamp) return false;
+    const text = stat ? fs.readFileSync(this.file, "utf8") : null;
+    if (text === this.persisted) { this.persistedStamp = stamp; return false; }
     if (text === null) throw Error("供应商配置被外部移除，未用旧内存覆盖");
     const persisted = JSON.parse(text);
     if (!Array.isArray(persisted.providers)) throw Error("供应商配置无法识别，未覆盖");
@@ -43,8 +46,9 @@ class Store {
     }
     this.state = state;
     this.persisted = text;
+    this.persistedStamp = stamp;
     if (migrate) try { this.save(); }
-    catch (error) { this.state = previous; this.persisted = previousText; throw error; }
+    catch (error) { this.state = previous; this.persisted = previousText; this.persistedStamp = undefined; throw error; }
     return true;
   }
   readCatalog() {
@@ -90,6 +94,7 @@ class Store {
         atomic(path.join(this.dataDir, 'backups', 'settings.previous.json'), this.persisted);
       atomic(this.file, text);
       this.persisted = text;
+      this.persistedStamp = undefined;
     } catch (error) {
       if (previous) atomic(catalog, previous);
       throw error;
@@ -161,21 +166,15 @@ class Store {
   }
   updateProvider(input) {
     const existing = this.state.providers.find((p) => p.id === input.id);
-    if (
-      existing &&
-      new URL(existing.baseUrl).origin !==
-        new URL(input.baseUrl || existing.baseUrl).origin &&
-      !input.apiKey
-    )
-      throw new Error(
-        "更改供应商域名后请重新填写 API Key，避免旧密钥发送到新站点",
-      );
+    const sameOrigin = existing &&
+      new URL(existing.baseUrl).origin === new URL(input.baseUrl || existing.baseUrl).origin;
+    const suppliedKey = String(input.apiKey || "");
     const provider = normalizeProvider(
       {
         ...existing,
         ...input,
-        apiKey: input.apiKey || existing?.apiKey || "",
-        extraHeaders: input.extraHeaders ?? existing?.extraHeaders ?? {},
+        apiKey: suppliedKey.trim() ? suppliedKey : (sameOrigin ? existing.apiKey : ""),
+        extraHeaders: input.extraHeaders ?? (sameOrigin ? existing.extraHeaders : {}),
       },
       this.officialModels,
     );

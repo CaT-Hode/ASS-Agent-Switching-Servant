@@ -11,6 +11,15 @@ const locations = require('./usage-locations.cjs');
 const { ids: clientIds } = require("./client-registry.cjs");
 const CLIENTS = clientIds("usage");
 const CODEX_CACHE_VERSION = 4;
+const USAGE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls'];
+const FILE_SOURCES = {
+  dsh: { format: 'DSH cost-meter 日账本', name: 'storages/cost-meter/ledger.json', read: readDsh },
+  opencode: { format: 'OpenCode SQLite', name: 'opencode.db', read: readOpenCode, wal: true },
+  zcode: { format: 'ZCode SQLite · 原生保留 30 天，已读取历史本地留存', paths: extra.zcodeFiles, read: extra.readZCode, wal: true },
+  kimi: { format: 'Kimi 会话 Wire JSONL' },
+  antigravity: { format: 'Antigravity 会话 transcript JSONL', paths: extra.antigravityFiles },
+};
+const SESSION_DIRS = { codex: ['sessions', 'archived_sessions'], claude: ['projects'] };
 function codexUsage(u) {
   return normalized(
     u.input_tokens,
@@ -24,10 +33,10 @@ function codexUsage(u) {
 // Stable precedence for revisions/copies; filesystem enumeration is never a tie-breaker.
 function newerUsage(a, b) {
   if (!b) return true;
-  const score = r => [r.updatedAt || r.at || 0, r.fileUpdatedAt || 0, r.input + r.output, JSON.stringify(r)];
+  const score = r => [r.updatedAt || r.at || 0, r.fileUpdatedAt || 0, r.input + r.output];
   const left = score(a), right = score(b);
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return left[i] > right[i];
-  return false;
+  return JSON.stringify(a) > JSON.stringify(b);
 }
 function indexUsage(records, row, fileUpdatedAt) {
   const candidate = { ...row, fileUpdatedAt };
@@ -386,6 +395,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
   let codexRoots = [];
   try { codexRoots = rootsFor('codex', options); } catch { /* Per-client status below reports inaccessible roots. */ }
   const discovery = await locations.discover({ ...options, codexRoots }, previousLocations);
+  const offline = discovery.unavailable.size ? Object.entries(previousCache).filter(([, entry]) => discovery.unavailable.has(entry.distro)) : [];
   let bytes = 0;
   const codexIdentities = new Set(), codexSuperseded = new Set();
   const putRecord = (row, fileUpdatedAt) => {
@@ -402,29 +412,17 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
     for (const row of entry.rows || []) putRecord(row, fileUpdatedAt);
   };
   for (const client of CLIENTS) {
-    const cacheVersion = client === "codex" ? CODEX_CACHE_VERSION : 3;
+    const spec = FILE_SOURCES[client], cacheVersion = client === 'codex' ? CODEX_CACHE_VERSION : 3;
+    const previousCount = records.size;
     const source = {
       client,
       files: 0,
       records: 0,
       partial: discovery.partial && ['codex', 'claude', 'pi'].includes(client),
       status: "empty",
-      format:
-        client === "dsh"
-          ? "DSH cost-meter 日账本"
-          : client === "opencode"
-            ? "OpenCode SQLite"
-            : client === "zcode" ? "ZCode SQLite · 原生保留 30 天，已读取历史本地留存"
-            : client === "kimi" ? "Kimi 会话 Wire JSONL"
-            : client === "antigravity" ? "Antigravity 会话 transcript JSONL"
-            : "本机会话 JSONL",
+      format: spec?.format || '本机会话 JSONL',
     };
-    const files =
-      client === "zcode"
-        ? extra.zcodeFiles(options, source)
-        : client === "antigravity"
-          ? extra.antigravityFiles(options, source)
-          : [];
+    const files = spec?.paths?.(options, source) || [];
     if (client === 'pi' && options.env?.PI_CODING_AGENT_SESSION_DIR)
       filesUnder(path.resolve(options.env.PI_CODING_AGENT_SESSION_DIR.replace(/^~(?=[/\\]|$)/, options.home)), files, 0, source);
     let roots;
@@ -435,19 +433,8 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
     }
     for (const dir of roots) {
       try { safePath(dir); } catch { source.partial = true; continue; }
-      if (client === "opencode") files.push(path.join(dir, "opencode.db"));
-      else if (client === "dsh")
-        files.push(path.join(dir, "storages/cost-meter/ledger.json"));
-      else if (client === "codex") {
-        filesUnder(path.join(dir, "sessions"), files, 0, source);
-        filesUnder(path.join(dir, "archived_sessions"), files, 0, source);
-      } else
-        filesUnder(
-          path.join(dir, client === "claude" ? "projects" : "sessions"),
-          files,
-          0,
-          source,
-        );
+      if (spec?.name) files.push(path.join(dir, spec.name));
+      else for (const name of SESSION_DIRS[client] || ['sessions']) filesUnder(path.join(dir, name), files, 0, source);
     }
     for (const file of new Set(files)) {
       if (client === "kimi" && path.basename(file) !== "wire.jsonl") continue;
@@ -463,7 +450,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
       source.files++;
       const key = hash(client + "\0" + file),
         wal =
-          ["opencode", "zcode"].includes(client) &&
+          spec?.wal &&
           (() => {
             try {
               return fs.statSync(file + "-wal");
@@ -502,12 +489,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
           }
           entry = {
             signature,
-            ...(client === "opencode"
-              ? readOpenCode(file)
-              : client === "dsh"
-                ? readDsh(file)
-                : client === "zcode" ? extra.readZCode(file)
-                : await readJsonl(file, client, key, context)),
+            ...(spec?.read ? spec.read(file) : await readJsonl(file, client, key, context)),
           };
         }
         if (client === "zcode") entry = extra.retainZCodeHistory(entry, previousCache[key], now);
@@ -529,8 +511,8 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
     }
     // Sleeping/offline WSL roots retain their last observed metadata. Reuse the
     // same record keys so a Windows copy still cannot add a second charge.
-    for (const [key, entry] of Object.entries(previousCache))
-      if (entry.client === client && !(key in cache) && discovery.unavailable.has(entry.distro) &&
+    for (const [key, entry] of offline)
+      if (entry.client === client && !(key in cache) &&
           [3, cacheVersion].some(version => entry.signature?.startsWith(`${version}:${timeZone}:`))) {
         source.partial = true;
         cache[key] = entry;
@@ -541,9 +523,8 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
         if (row.client === 'codex' && (codexSuperseded.has(key) || codexIdentities.has(row.codexReplayOf))) records.delete(key);
       }
     }
-    source.records = [...records.values()].filter(
-      (r) => r.client === client,
-    ).length;
+    // Each reader uses its client namespace, including retained WSL records.
+    source.records = records.size - previousCount;
     source.status = source.partial
       ? "partial"
       : source.records
@@ -585,17 +566,9 @@ function aggregateUsage(records) {
       calls: 0,
       sessions: new Set(),
     };
-    for (const k of [
-      "input",
-      "output",
-      "cacheRead",
-      "cacheWrite",
-      "reasoning",
-      "calls",
-    ])
-      b[k] += r[k];
-    for (const s of r.sessions || [r.session].filter(Boolean))
-      b.sessions.add(s);
+    for (const k of USAGE_FIELDS) b[k] += r[k];
+    if (r.sessions) for (const s of r.sessions) b.sessions.add(s);
+    else if (r.session) b.sessions.add(r.session);
     buckets.set(key, b);
   }
   // Session digests are used only for distinct counts across model/day groups.

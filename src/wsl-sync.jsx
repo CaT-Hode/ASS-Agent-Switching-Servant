@@ -1,6 +1,9 @@
 import React from 'react';
 import { RefreshCw } from './icons.jsx';
 import { SettingsSwitch } from './settings-switch.jsx';
+import { GlassFormSelect } from './glass-form-select.jsx';
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './vendor/liquid-glass/glass-button-group';
+import './liquid-glass.css';
 const api = window.ass;
 export function WslSyncControl({ client, state, act, busy }) {
   const wsl = state.wslSync, item = wsl?.clients[client.id];
@@ -15,14 +18,23 @@ export function WslSyncControl({ client, state, act, busy }) {
         onChange={enabled => act('wsl-configure', () => api.call('wsl-configure', client.id, { enabled }))} />
     </header>
     <div className="wsl-sync-actions">
-      <label>发行版<select aria-label="WSL 发行版" value={wsl.distro} disabled={working || Object.values(wsl.clients).some(c => c.configured)}
-        onChange={e => act('wsl-configure', () => api.call('wsl-configure', client.id, { distro: e.target.value }))}>
-        {!wsl.distro && <option value="" disabled>未检测到发行版</option>}
-        {[...new Set([wsl.distro, ...wsl.distros])].filter(Boolean).map(name => <option key={name} value={name}>{name}</option>)}
-      </select></label>
-      <button className="button" disabled={working} onClick={() => act('wsl-detect', () => api.call('wsl-detect'))}>检测 WSL</button>
-      <button className="button" disabled={working || !item.enabled} onClick={() => act('wsl-sync', () => api.call('wsl-sync', client.id))}>
-        <RefreshCw size={14} />立即同步</button>
+      <div className="wsl-distro"><span>发行版</span><GlassFormSelect label="WSL 发行版" value={wsl.distro}
+        disabled={working || Object.values(wsl.clients).some(c => c.configured)}
+        options={[
+          ...(!wsl.distro ? [{ value: '', label: '未检测到发行版', disabled: true }] : []),
+          ...[...new Set([wsl.distro, ...wsl.distros])].filter(Boolean).map(name => ({ value: name, label: name })),
+        ]}
+        onValueChange={distro => act('wsl-configure', () => api.call('wsl-configure', client.id, { distro }))} /></div>
+      <GlassButtonGroup className="ass-glass-actions" aria-label="WSL 同步操作" material="clear" tint={0.12} size="sm" tempo="quick">
+        <GlassButtonGroupItem disabled={working} onClick={() => act('wsl-detect', () => api.call('wsl-detect'))}>
+          检测 WSL
+        </GlassButtonGroupItem>
+        <GlassButtonGroupSeparator />
+        <GlassButtonGroupItem className="ass-glass-primary" disabled={working || !item.enabled}
+          onClick={() => act('wsl-sync', () => api.call('wsl-sync', client.id))}>
+          <RefreshCw size={14} />立即同步
+        </GlassButtonGroupItem>
+      </GlassButtonGroup>
     </div>
     <p role="status">{wsl.error || item.error || (wsl.busy ? '正在同步…' : item.status || (client.wslOnly ? detectedStatus : '尚未开启'))}
       {item.lastSync && <small>最近同步：{new Date(item.lastSync).toLocaleString()}</small>}</p>

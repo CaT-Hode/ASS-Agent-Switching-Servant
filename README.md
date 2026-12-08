@@ -113,10 +113,12 @@ Antigravity 的原生记录标为「已观测」。这类记录参与请求数�
 
 ## 从源码运行与打包
 
-使用 Node.js 24 和 npm。构建 Windows 原生桌面玻璃与安装包需要 Visual Studio C++ Build Tools、CMake 和 Windows SDK。
+主窗口和请求悬浮窗使用 Rust/Tauri 宿主与 WebView2 界面，悬浮窗的实际桌面采样和折射由 Direct3D 处理。路由服务使用 Node.js 24。构建需要 npm、Rust 工具链、Visual Studio C++ Build Tools、CMake 和 Windows SDK。
 
 ```powershell
 npm ci
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 npm run build
 npm run build:native
 npm start

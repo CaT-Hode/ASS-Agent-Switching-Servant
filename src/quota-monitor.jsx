@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { quotaRetentionMs, quotaTrend, quotaWindowKey } from "../core/quota-history.mjs";
 import { exactTime, quotaDateTime } from "./relative-time.mjs";
+import { GlassFormSelect } from "./glass-form-select.jsx";
 
 const percent = value => Number(value.toFixed(1)) + "%";
 export const quotaWindowName = field => [field.group, field.label].filter(Boolean).join(" · ");
@@ -31,12 +32,11 @@ export function QuotaHistory({ windows, history, focus, now }) {
   return (
     <details className="overview-quota-history">
       <summary>额度历史</summary>
-      <label className="overview-quota-picker">
+      <div className="overview-quota-picker">
         窗口
-        <select value={key} onChange={event => setSelected(event.target.value)}>
-          {windows.map(window => <option key={quotaWindowKey(window)} value={quotaWindowKey(window)}>{quotaWindowName(window)}</option>)}
-        </select>
-      </label>
+        <GlassFormSelect label="额度窗口" value={key} onValueChange={setSelected}
+          options={windows.map(window => ({ value: quotaWindowKey(window), label: quotaWindowName(window) }))} />
+      </div>
       {latest ? <>
         <p className="overview-history-stats">
           <span>{points.length} 次实测 · 近 14 天内</span>

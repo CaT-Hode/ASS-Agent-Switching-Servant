@@ -1,0 +1,34 @@
+.glass-segments {
+  /* The kit's 4 px spacing unit is independent of ASS's 14 px root type. */
+  --spacing: 4px;
+  justify-self: start;
+  background-color: light-dark(rgb(56 77 67 / 6%), rgb(215 231 221 / 8%));
+}
+
+.glass-segments > [role="radio"] {
+  border: 0;
+  background: transparent;
+}
+.glass-segments > [role="radio"] > span:not([data-glass-highlight]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.glass-segments-highlight {
+  pointer-events: none;
+  background-color: light-dark(rgb(251 253 251 / 78%), rgb(136 153 144 / 25%));
+}
+
+/* Keep keyboard feedback inside the active option. */
+.glass-segments > [role="radio"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .glass-segments { outline: 1px solid ButtonText; }
+  .glass-segments > [role="radio"][aria-checked="true"] {
+    border: 1px solid Highlight;
+  }
+}

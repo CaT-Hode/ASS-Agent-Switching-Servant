@@ -257,7 +257,7 @@ class ProxyConfig {
         nativePending = !this.clients.claude?.nativeClaude || native.files.length > 0;
         if (this.desktop) {
           const desktop = this.desktop.status(desired.localToken, this.manager.options?.port || 25819, desired.providers);
-          if (desktop.conflict) throw Error("Claude 桌面版配置存在冲突，请检查第三方推理设置");
+          if (desktop.conflict) throw Error(desktop.error || "Claude 桌面版旧策略存在冲突，请检查第三方推理设置");
           nativePending ||= !desktop.current;
         }
       }
@@ -277,10 +277,11 @@ class ProxyConfig {
   }
   fingerprint(ids, enabled, accountless) {
     const clients = ids.filter((id) => this.supports(id)).map((id) => {
+      const desired = enabled ? this.desired(id, accountless) : null;
       const files = id === "codex"
         ? [hashFile(this.config.catalog), hashFile(this.config.record), hashFile(this.config.auth)]
-        : [claudeNative.fingerprint(this.manager, this.clients.claude?.nativeClaude), this.desktop?.fingerprint()];
-      return [id, enabled ? this.desired(id, accountless) : null, files];
+        : [claudeNative.fingerprint(this.manager, this.clients.claude?.nativeClaude, desired), this.desktop?.fingerprint()];
+      return [id, desired, files];
     });
     return hash(JSON.stringify([hashFile(this.file), clients]));
   }
@@ -332,16 +333,20 @@ class ProxyConfig {
     for (const f of this.pending?.files || []) {
       safePath(f.file);
       const current = read(f.file)?.toString() ?? null;
-      if (current !== f.before && current !== f.after) throw Error("路由恢复遇到外部修改，未覆盖；请检查备份与配置");
+      if (!this.matchesRecordedFile(f.file, current, f.before) && !this.matchesRecordedFile(f.file, current, f.after))
+        throw Error("路由恢复遇到外部修改，未覆盖；请检查备份与配置");
     }
+  }
+  matchesRecordedFile(file, current, recorded) {
+    return current === recorded || this.desktop?.matchesSealedProfile(file, current, recorded);
   }
   recover() {
     this.recoveryCheck();
     if (!this.pending) return;
     for (const f of [...this.pending.files].reverse()) {
       const current = read(f.file)?.toString() ?? null;
-      if (current === f.before) continue;
-      if (current !== f.after) throw Error("路由恢复期间配置发生变化，已停止");
+      if (this.matchesRecordedFile(f.file, current, f.before)) continue;
+      if (!this.matchesRecordedFile(f.file, current, f.after)) throw Error("路由恢复期间配置发生变化，已停止");
       if (f.before !== null) atomic(f.file, f.before);
       else fs.unlinkSync(f.file);
     }
@@ -459,7 +464,9 @@ class ProxyConfig {
       const native = claudeNative.plan(this.manager, this.clients.claude, this.clients.claude.nativeClaude, { repair: true });
       nativeClaude = native.record;
       files.push(...native.files);
-      files.push(...(this.desktop?.plan(this.clients.claude.accountless ? this.clients.claude.localToken : null, this.manager.options?.port || 25819, this.clients.claude.providers) || []));
+      const applied = this.clients.claude;
+      files.push(...(this.desktop?.plan(applied.accountless ? applied.localToken : null,
+        this.manager.options?.port || 25819, applied.providers, undefined, { reselect: true }) || []));
     }
     return { files, routeOnly: !files.length, nativeClaude, localAuth, migrated, recoveredAttachment };
   }

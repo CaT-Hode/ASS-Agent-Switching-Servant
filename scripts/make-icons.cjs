@@ -1,39 +1,44 @@
 // Authoritative vector geometry -> transparent PNG -> all Windows icon sizes.
-const { app, BrowserWindow, nativeImage } = require("electron");
+const { chromium } = require("playwright");
 const fs = require("node:fs");
 const path = require("node:path");
 const { iconCrop } = require("./icon-layout.cjs");
 const { SPEC, createGeometry, buildLogoSvg } = require("./brand-geometry.cjs");
-app
-  .whenReady()
-  .then(async () => {
+async function main() {
     const root = path.resolve(__dirname, "..");
     const geometry = createGeometry();
     const svg = buildLogoSvg(geometry);
-    const renderer = new BrowserWindow({ show: false,
-      webPreferences: { sandbox: true, contextIsolation: true },
-    });
-    let image;
+    const browser = await chromium.launch({ channel: "msedge", headless: true });
+    const sizes = [16, 24, 32, 48, 64, 128, 256];
+    const pngBuffer = uri => Buffer.from(uri.split(",", 2)[1], "base64");
+    let product;
     try {
-      await renderer.loadURL("about:blank");
-      // Canvas export waits for SVG decoding without a hidden-window screenshot.
-      const png = await renderer.webContents.executeJavaScript(`(async () => {
+      const page = await browser.newPage();
+      const image = await page.evaluate(async ({ svg, size }) => {
         const source = new Image();
-        source.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(${JSON.stringify(svg)});
+        source.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
         await source.decode();
         const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = ${SPEC.size};
-        canvas.getContext("2d").drawImage(source, 0, 0);
-        return canvas.toDataURL("image/png");
-      })()`);
-      image = nativeImage.createFromDataURL(png);
-    } finally { renderer.destroy(); }
-    if (!image || image.isEmpty()) throw new Error("Vector logo export failed");
-    const { width, height } = image.getSize();
-    const layout = iconCrop(image.toBitmap(), width, height);
-    const icon = image.crop(layout.crop);
+        canvas.width = canvas.height = size;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        context.drawImage(source, 0, 0);
+        window.logoCanvas = canvas;
+        return { png: canvas.toDataURL(), pixels: Array.from(context.getImageData(0, 0, size, size).data) };
+      }, { svg, size: SPEC.size });
+      const layout = iconCrop(image.pixels, SPEC.size, SPEC.size);
+      const pngs = await page.evaluate(({ crop, sizes }) => sizes.map(size => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        const context = canvas.getContext("2d");
+        context.imageSmoothingQuality = "high";
+        context.drawImage(window.logoCanvas, crop.x, crop.y, crop.width, crop.height, 0, 0, size, size);
+        return canvas.toDataURL();
+      }), { crop: layout.crop, sizes: [layout.crop.width, ...sizes] });
+      product = { layout, logo: pngBuffer(image.png), icon: pngBuffer(pngs[0]), pngs: pngs.slice(1).map(pngBuffer) };
+    } finally { await browser.close(); }
+    const { layout, logo, icon, pngs } = product;
     fs.writeFileSync(path.join(root, "public/ass-logo.svg"), svg);
-    fs.writeFileSync(path.join(root, "public/ass-logo.png"), image.toPNG());
+    fs.writeFileSync(path.join(root, "public/ass-logo.png"), logo);
     fs.mkdirSync(path.join(root, "design/logo"), { recursive: true });
     fs.writeFileSync(path.join(root, "design/logo/ass-fitted-geometry.json"), JSON.stringify({
       source: "public/ass-logo-reference.svg", spec: SPEC,
@@ -41,11 +46,7 @@ app
       perimeter: geometry.perimeter, edgeKinds: geometry.facets.map(({ type, id }) => ({ type, id })), hub: geometry.hub,
     }, null, 2) + "\n");
     // Every UI and Windows icon consumes the same tightly framed SVG export.
-    fs.writeFileSync(path.join(root, "public/ass-app-icon.png"), icon.toPNG());
-    const sizes = [16, 24, 32, 48, 64, 128, 256];
-    const pngs = sizes.map((size) =>
-      icon.resize({ width: size, height: size, quality: "best" }).toPNG(),
-    );
+    fs.writeFileSync(path.join(root, "public/ass-app-icon.png"), icon);
     fs.writeFileSync(path.join(root, 'design/logo/ass-preview.png'), pngs.at(-1));
     const header = Buffer.alloc(6 + 16 * sizes.length);
     header.writeUInt16LE(1, 2);
@@ -67,9 +68,8 @@ app
       Buffer.concat([header, ...pngs]),
     );
     console.log("Exported ASS icon: 16–256px; artwork " + (layout.occupancy * 100).toFixed(1) + "%");
-    app.quit();
-  })
-  .catch((e) => {
+}
+main().catch((e) => {
     console.error(e.message);
-    app.exit(1);
+    process.exitCode = 1;
   });

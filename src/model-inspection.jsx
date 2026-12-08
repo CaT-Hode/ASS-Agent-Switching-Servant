@@ -6,9 +6,9 @@ import {
   RefreshCw,
   Square,
   Plus,
-  Search,
   Check,
 } from "./icons.jsx";
+import { GlassSearchField } from "./glass-text-field.jsx";
 import "./model-inspection.css";
 import { exactTime } from "./relative-time.mjs";
 const api = window.ass;
@@ -344,15 +344,8 @@ export function ProviderModelCatalog({ provider, state, act, busy }) {
       {!!directory?.models.length && (
         <>
           <div className="catalog-toolbar">
-            <label className="search">
-              <Search size={15} />
-              <input
-                aria-label="搜索供应商可用模型"
-                placeholder="按名称或模型 ID 搜索"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+            <GlassSearchField className="catalog-search" aria-label="搜索供应商可用模型"
+              placeholder="按名称或模型 ID 搜索" value={search} onValueChange={setSearch} />
             <label className="catalog-filter">
               <input
                 type="checkbox"

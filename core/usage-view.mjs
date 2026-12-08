@@ -201,7 +201,7 @@ export function overviewAccounts(state, clientFilter) {
         client,
         clients: [client.name],
         name: a.oauthAlias || get("email") || get("name") || a.label,
-        plan: accountPlan(a),
+        plan: accountPlan(a, client.id),
         quotas: fields.filter((f) => f.kind === "quota" && Number.isFinite(f.remainingPercent)),
         amounts: amounts.length
           ? amounts

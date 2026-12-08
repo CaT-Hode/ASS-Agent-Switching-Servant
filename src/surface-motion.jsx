@@ -1,6 +1,9 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
+// The documented Dialog and Toast settle on the same damped spring.
+export const glassSurfaceSpring = 'linear(0,.094,.303,.54,.752,.914,1.02,1.076,1.094,1.089,1.07,1.048,1.027,1.011,1,.993,.991,.991,.993,.995,1)';
+
 let active = null, generation = 0;
 // Capture outgoing pixels instead of retaining obsolete React pages. Inputs
 // commit once, rapid navigation cancels old snapshots, background refreshes do
@@ -27,24 +30,25 @@ export function transitionUI(commit, { direction = 'fade' } = {}) {
 
 // Small transient surfaces keep their real DOM through exit, without delaying
 // page navigation or preserving an old interactive page behind the new one.
-export function Presence({ show, children, className = '', offset = 'translateY(6px)' }) {
-  const [retained, setRetained] = useState(show ? children : null);
+export function Presence({ children }) {
+  const show = Boolean(children);
+  const [retained, setRetained] = useState(children);
   const slot = useRef(null);
   useLayoutEffect(() => { if (show) setRetained(children); }, [show, children]);
   useLayoutEffect(() => {
     const node = slot.current?.firstElementChild;
     if (!node) return;
-    if (document.querySelector('.app-shell')?.dataset.input === 'keyboard' && node.getAttribute('role') === 'menu') {
-      if (!show) setRetained(null);
-      return;
-    }
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const animation = node.animate(show
-      ? [{ opacity: reduced ? .7 : 0, transform: reduced ? 'none' : offset }, { opacity: 1, transform: 'none' }]
-      : [{ opacity: 1, transform: 'none' }, { opacity: reduced ? .7 : 0, transform: reduced ? 'none' : offset }],
-    { duration: reduced ? 80 : show ? 180 : 120, easing: 'cubic-bezier(0.23,1,0.32,1)', fill: 'both' });
+    const hidden = reduced ? { opacity: .7, transform: 'none' } : { opacity: 0, transform: 'translateY(6px)' };
+    const visible = { opacity: 1, transform: 'none' };
+    const animation = node.animate(show ? [hidden, visible] : [visible, hidden], {
+      duration: reduced ? 80 : show ? 180 : 120,
+      easing: 'cubic-bezier(0.23,1,0.32,1)',
+      fill: 'both',
+    });
     if (!show) animation.finished.then(() => setRetained(null), () => {});
     return () => animation.cancel();
-  }, [show, offset]);
-  return show || retained ? <div ref={slot} className={'motion-presence ' + className} inert={show ? undefined : true}>{show ? children : retained}</div> : null;
+  }, [show]);
+  const displayed = children || retained;
+  return displayed && <div ref={slot} className="motion-presence" inert={!show}>{displayed}</div>;
 }

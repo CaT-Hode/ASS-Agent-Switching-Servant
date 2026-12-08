@@ -18,7 +18,8 @@ import {
   MessagesSquare,
 } from "./icons.jsx";
 import { DialogButton, Modal } from "./editors.jsx";
-import { transitionUI } from './surface-motion.jsx';
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./vendor/liquid-glass/glass-button-group";
+import { GlassLens } from "./vendor/liquid-glass/glass-lens";
 import {
   AddAccount,
   NativeKeyAccounts,
@@ -34,15 +35,18 @@ import { WslSyncControl } from "./wsl-sync.jsx";
 import { AntigravityPanel } from "./antigravity-panel.jsx";
 import { ClientProcessChoice } from "./client-process-choice.jsx";
 import { CodexDesktopLaunch } from "./codex-desktop-launch.jsx";
+import { CodexLoginDialog } from "./codex-login-dialog.jsx";
 import { detectedClients } from "./usage-view.mjs";
 import { harnessLogo } from "./provider-brand.mjs";
 const api = window.ass;
 function ClientEntry({ client: c, activeClient, onSelect }) {
   const logo = harnessLogo(c.id);
-  return <div className={"client-entry" + (c.id === activeClient ? " active" : "")}>
-    <button className="client-select" aria-label={c.name} aria-pressed={c.id === activeClient} onClick={() => onSelect(c.id)}>
+  const selected = c.id === activeClient;
+  return <div className={"client-entry" + (selected ? " active" : "")}>
+    <button className="client-select" data-glass-nav-option aria-label={c.name} aria-pressed={selected} onClick={() => onSelect(c.id)}>
+      {selected && <span data-glass-highlight aria-hidden="true" />}
       <span className="client-glyph" aria-hidden="true">{logo ? <img src={logo} alt="" /> : <Terminal size={23} data-motion-icon={undefined} />}</span>
-      <strong>{c.name}</strong><i className={"client-detected-dot" + (c.detected ? " found" : "")} title={c.detected ? "已识别" : "未识别"} /><ChevronRight size={14} />
+      <strong>{c.name}</strong><i data-glass-artwork className={"client-detected-dot" + (c.detected ? " found" : "")} title={c.detected ? "已识别" : "未识别"} /><ChevronRight size={14} />
     </button>
   </div>;
 }
@@ -145,7 +149,7 @@ function AccountCard({
         <div className="account-card-title">
           <h3>{a.oauthAlias || a.profile?.fields?.find((f) => f.id === "email")?.value || a.profile?.fields?.find((f) => ["name", "keyLabel"].includes(f.id))?.value || a.label}</h3>
         </div>
-        <AccountPlan account={a} />
+        <AccountPlan account={a} clientId={client.id} />
         <span className="tag">{a.badge}</span>
         {provider && (
           <ActionMenu
@@ -217,16 +221,17 @@ function AccountCard({
         </p>
       )}
       {(!client.nativeLoginOnly || a.oauthRecordId) && <footer>
-        {a.oauthRecordId ? <button
-          className={"text-button account-choice" + (a.oauthCurrent ? " chosen" : "")}
+        {a.oauthRecordId ? <DialogButton
+          className={"account-choice" + (a.oauthCurrent ? " chosen" : "")}
+          icon={a.oauthCurrent ? <Check /> : <ArrowRightLeft />}
           disabled={!!busy || a.oauthCurrent || !a.ready}
           title={a.oauthCurrent ? "原生客户端当前使用的账户" : "切换原生客户端账户"}
           onClick={() => switchOAuth(a)}
         >
-          {a.oauthCurrent ? <Check size={13} /> : <ArrowRightLeft size={13} />}
           {a.oauthCurrent ? "当前账户" : "切换账户"}
-        </button> : <button
-          className={"text-button account-choice" + (selected ? " chosen" : "")}
+        </DialogButton> : <DialogButton
+          className={"account-choice" + (selected ? " chosen" : "")}
+          icon={selected ? <Check /> : undefined}
           disabled={!!busy || selected}
           onClick={() =>
             act("account-select", () =>
@@ -234,13 +239,11 @@ function AccountCard({
             )
           }
         >
-          {selected && <Check size={13} />}
           {selected ? "下次启动使用" : "设为启动账户"}
-        </button>}
-        {client.id === "antigravity" && a.oauthRecordId && <button
-          type="button" className="text-button" disabled={!!busy}
+        </DialogButton>}
+        {client.id === "antigravity" && a.oauthRecordId && <DialogButton disabled={!!busy}
           aria-label={(a.oauthAlias || a.label) + " 编辑备注"}
-          onClick={() => renameAgy(a)}>编辑备注</button>}
+          onClick={() => renameAgy(a)}>编辑备注</DialogButton>}
         {!client.nativeLoginOnly && a.kind !== "oauth-history" && <div className="actions">
           {a.kind !== "api" && a.authType !== "api" && (
             <ActionMenu compact label={a.label + " 授权操作"} disabled={!client.executable || !!busy} items={[
@@ -269,6 +272,31 @@ function AccountCard({
       </footer>}
     </article>
   );
+}
+
+function NativeLaunchActions({ client, busy, openDesktop, openCli }) {
+  const desktopLabel = "打开 " + client.name + " 桌面端";
+  const cliLabel = "打开 Antigravity CLI";
+  const desktop = client.desktop && client.id !== "codex";
+  const cli = client.id === "antigravity" && client.launcher?.ready;
+
+  if (desktop && cli) {
+    return <GlassButtonGroup aria-label="Antigravity 启动方式" size="sm" tempo="quick"
+      material="clear" tint={0.12} className="ass-glass-actions client-launch-group" disabled={!!busy}>
+      <GlassButtonGroupItem aria-label={desktopLabel} title={desktopLabel} onClick={openDesktop}>
+        <ExternalLink aria-hidden="true" />
+      </GlassButtonGroupItem>
+      <GlassButtonGroupSeparator />
+      <GlassButtonGroupItem aria-label={cliLabel} title={cliLabel} onClick={openCli}>
+        <Terminal aria-hidden="true" />
+      </GlassButtonGroupItem>
+    </GlassButtonGroup>;
+  }
+  if (!desktop && !cli) return null;
+  const label = desktop ? desktopLabel : cliLabel;
+  return <DialogButton className="client-icon-action" title={label} aria-label={label} disabled={!!busy}
+    icon={desktop ? <ExternalLink aria-hidden="true" /> : <Terminal aria-hidden="true" />}
+    onClick={desktop ? openDesktop : openCli} />;
 }
 
 function WslClientPanel({ client, state, act, busy, panelRef }) {
@@ -320,6 +348,7 @@ export function Clients({
     [nativeKey, setNativeKey] = useState(null),
     [switching, setSwitching] = useState(null),
     [loggingIn, setLoggingIn] = useState(null),
+    [codexLoginOpen, setCodexLoginOpen] = useState(false),
     [addingAgy, setAddingAgy] = useState(false),
     [renamingAgy, setRenamingAgy] = useState(null),
     [refreshResult, setRefreshResult] = useState(null),
@@ -342,11 +371,15 @@ export function Clients({
   const recognized = detectedClients(state);
   const otherClients = state.harnesses.clients.filter((c) => !recognized.some((r) => r.id === c.id));
   const selectClient = (id) => {
-    transitionUI(() => { setSelected(id); onSelectClient?.(id); setNotice(""); setLaunchNotice(""); });
+    setSelected(id);
+    onSelectClient?.(id);
+    setNotice("");
+    setLaunchNotice("");
     if (panelRef.current?.getBoundingClientRect().top < 0)
       requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start", behavior: "instant" }));
   };
   const addButton = useRef(null);
+  const codexLoginButton = useRef(null);
   function closeAdding() {
     setAdding(false);
     requestAnimationFrame(() => addButton.current?.focus());
@@ -427,45 +460,50 @@ export function Clients({
       </div>}
       <div className="clients-layout">
         <nav className="client-list" aria-label="客户端列表">
-          <h3 className="client-rail-title">已识别的客户端</h3>
-          {recognized.map((c) => <ClientEntry key={c.id} client={c} {...{ activeClient }} onSelect={selectClient} />)}
-          {!recognized.length && <p className="client-rail-empty">尚未识别到客户端</p>}
-          {!!otherClients.length && <details className="more-clients" open={otherClients.some((c) => c.id === activeClient) || undefined}>
-            <summary>更多客户端 <ChevronRight size={14} /></summary>
-            {otherClients.map((c) => <ClientEntry key={c.id} client={c} {...{ activeClient }} onSelect={selectClient} />)}
-          </details>}
-          {nativeServices.map((s) => (
-            <div
-              className={"client-entry" + (selected === s.id ? " active" : "")}
-              key={s.id}
-            >
-              <button
-                className="client-select"
-                aria-pressed={selected === s.id}
-                onClick={() => {
-                  setSelected(s.id);
-                  onSelectClient?.(s.id);
-                  setNotice("");
-                }}
+          <div className="client-list-options ass-glass-nav">
+            <GlassLens value={activeClient} orientation="vertical" optionSelector="[data-glass-nav-option]" />
+            <h3 className="client-rail-title">已识别的客户端</h3>
+            {recognized.map((c) => <ClientEntry key={c.id} client={c} {...{ activeClient }} onSelect={selectClient} />)}
+            {!recognized.length && <p className="client-rail-empty">尚未识别到客户端</p>}
+            {!!otherClients.length && <details className="more-clients" open={otherClients.some((c) => c.id === activeClient) || undefined}>
+              <summary>更多客户端 <ChevronRight size={14} /></summary>
+              {otherClients.map((c) => <ClientEntry key={c.id} client={c} {...{ activeClient }} onSelect={selectClient} />)}
+            </details>}
+            {nativeServices.map((s) => (
+              <div
+                className={"client-entry" + (selected === s.id ? " active" : "")}
+                key={s.id}
               >
-                <KeyRound size={19} />
-                <span>
-                  <strong>{s.name}</strong>
-                  <small>原生 Key 保管</small>
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          ))}
-          <button
-            className="text-button native-key-add"
-            onClick={() =>
-              setNativeKey(state.officialServices.find((s) => s.nativeKey))
-            }
-          >
-            <Plus size={14} />
-            添加原生客户端 Key
-          </button>
+                <button
+                  className="client-select"
+                  data-glass-nav-option
+                  aria-pressed={selected === s.id}
+                  onClick={() => {
+                    setSelected(s.id);
+                    onSelectClient?.(s.id);
+                    setNotice("");
+                  }}
+                >
+                  {selected === s.id && <span data-glass-highlight aria-hidden="true" />}
+                  <KeyRound size={19} />
+                  <span>
+                    <strong>{s.name}</strong>
+                    <small>原生 Key 保管</small>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            ))}
+            <button
+              className="text-button native-key-add"
+              onClick={() =>
+                setNativeKey(state.officialServices.find((s) => s.nativeKey))
+              }
+            >
+              <Plus size={14} />
+              添加原生客户端 Key
+            </button>
+          </div>
         </nav>
         {nativeService ? (
           <NativeKeyAccounts
@@ -488,25 +526,11 @@ export function Clients({
                 <h2>{client.name}</h2><ClientActivity {...{ client, state }} />
               </div>
               <div className="actions">
-                {client.desktop && client.id !== "codex" && (
-                  <button
-                    className="icon-button"
-                    title={"打开 " + client.name + " 桌面端"}
-                    aria-label={"打开 " + client.name + " 桌面端"}
-                    disabled={!!busy}
-                    onClick={openDesktop}
-                  >
-                    <ExternalLink size={16} />
-                  </button>
-                )}
-                {client.id === "antigravity" && client.launcher?.ready && (
-                  <button className="icon-button" title="打开 Antigravity CLI" aria-label="打开 Antigravity CLI"
-                    disabled={!!busy} onClick={() => act("antigravity-open-cli", async () => {
-                      const result = await api.call("antigravity-open-cli");
-                      setNotice("已打开 Antigravity CLI。");
-                      return result;
-                    })}><Terminal size={16} /></button>
-                )}
+                <NativeLaunchActions {...{ client, busy, openDesktop }} openCli={() => act("antigravity-open-cli", async () => {
+                  const result = await api.call("antigravity-open-cli");
+                  setNotice("已打开 Antigravity CLI。");
+                  return result;
+                })} />
                 <ActionMenu label={`${client.name} 客户端操作`} items={[
                   { label: "刷新状态", icon: RefreshCw, disabled: !!busy,
                     action: () => act("client-refresh", () => api.call("client-refresh", client.id)) },
@@ -567,14 +591,19 @@ export function Clients({
             {launchNotice && <p className="codex-launch-result" role="status">{launchNotice}</p>}
             <ClientInjection key={"injection:" + client.id} {...{ client, state, act, busy, onManage }} />
             <header className="client-accounts-heading"><h3>官方账户 <span className="count">{client.accounts.length}</span></h3>
-              {!client.nativeLoginOnly && <DialogButton ref={addButton} icon={<Plus />} onClick={() => setAdding(true)}>添加账户</DialogButton>}
+              {!client.nativeLoginOnly && <div className="actions">
+                {client.id === "codex" && <DialogButton ref={codexLoginButton} icon={<LogIn aria-hidden="true" />}
+                  onClick={() => { setNotice(""); setCodexLoginOpen(true); }}>登录 ChatGPT</DialogButton>}
+                <DialogButton ref={addButton} icon={<Plus />} onClick={() => setAdding(true)}>添加账户</DialogButton>
+              </div>}
               {antigravitySelected && client.launcher?.ready && <DialogButton disabled={!!busy} icon={<Plus />}
                 onClick={() => setAddingAgy(true)}>添加 Google 账户</DialogButton>}
-              {["kimi", "zcode"].includes(client.id) && <button className="icon-button" disabled={!!busy}
+              {["kimi", "zcode"].includes(client.id) && <DialogButton className="client-icon-action" disabled={!!busy}
                 aria-label={"登录 " + client.name + " 账户"} title="登录账户"
+                icon={<LogIn aria-hidden="true" />}
                 onClick={() => act("native-login-preview", async () => {
                   setLoggingIn(await api.call("native-login-preview", client.id));
-                })}><LogIn size={17} /></button>}
+                })} />}
             </header>
             {client.oauthHistoryError && <p className="error-box" role="alert">{client.oauthHistoryError}</p>}
             <div className="client-account-grid">
@@ -629,8 +658,7 @@ export function Clients({
                         {!s.compatible && s.reason ? s.reason : s.provider + (s.expired ? ' · 需客户端刷新' : '')}
                       </small>
                     </div>
-                    <button
-                      className="button"
+                    <DialogButton
                       disabled={!s.compatible || !!busy}
                       title={!s.compatible ? s.reason : s.warning}
                       onClick={() =>
@@ -640,7 +668,7 @@ export function Clients({
                       }
                     >
                       {s.compatible ? "导入到 pi" : "未确认兼容"}
-                    </button>
+                    </DialogButton>
                   </div>
                 ))}
                 <p className="hint">
@@ -658,6 +686,10 @@ export function Clients({
         )}
       </div>
       <ConnectionService {...{ state, busy, onManage }} />
+      {codexLoginOpen && <CodexLoginDialog
+        onClose={() => setCodexLoginOpen(false)}
+        onDone={(message) => { setCodexLoginOpen(false); setNotice(message); }}
+        fallbackFocus={() => codexLoginButton.current} />}
       {switching && <OAuthSwitchDialog
         preview={switching}
         onClose={() => setSwitching(null)}
@@ -678,7 +710,10 @@ export function Clients({
           onClose={closeAdding}
           onOAuth={() => {
             setAdding(false);
-            setOAuth(true);
+            if (client.id === "codex") {
+              setNotice("");
+              setCodexLoginOpen(true);
+            } else setOAuth(true);
           }}
         />
       )}

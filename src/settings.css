@@ -13,10 +13,19 @@
   border: 1px solid transparent; border-radius: 9px; background: transparent;
   color: var(--muted); text-align: left; font-size: 13px; font-weight: 540;
 }
-.settings-navigation button:hover { background: light-dark(#f2f5f2, #303631); color: var(--text, inherit); }
+.settings-navigation:not([data-glass-moving]) button:not([aria-current="page"]):hover {
+  background: var(--ass-control-clear);
+  color: var(--ink);
+}
 .settings-navigation button[aria-current="page"] {
-  border-color: light-dark(#dde6df, #3c4a41);
-  color: light-dark(#3d604b, #c6dfcb); background: light-dark(#edf3ef, #303e34); font-weight: 620;
+  color: var(--ass-control-primary);
+  font-weight: 620;
+}
+.settings-navigation [data-glass-highlight] {
+  background-color: var(--ass-control-hover);
+}
+.settings-navigation[data-glass-traveling] button[aria-current="page"] {
+  color: var(--muted);
 }
 .settings-navigation button svg { opacity: .88; }
 .settings-section { min-width: 0; padding: 5px 0 30px; }

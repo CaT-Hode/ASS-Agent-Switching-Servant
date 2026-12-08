@@ -1,37 +1,23 @@
 import React, { useState, useRef, useLayoutEffect, useId } from "react";
 import {
   X,
-  Loader2,
   Wallet,
 } from "./icons.jsx";
 import { GlassButton } from "./vendor/liquid-glass/glass-button";
+import { followGlass } from "./vendor/liquid-glass/glass-layer";
+import { glassIsFast } from "./vendor/liquid-glass/glass-effects";
 import { GlassSegments } from "./glass-segments.jsx";
 import { GlassFormSelect } from "./glass-form-select.jsx";
 import { GlassTextField } from "./glass-text-field.jsx";
+import { AssButton as DialogButton } from "./ass-button.jsx";
+import { glassSurfaceSpring } from "./surface-motion.jsx";
 import "./liquid-glass.css";
+export { DialogButton };
 export const protocols = {
   "openai-responses": "Responses",
   "openai-chat": "Chat Completions",
   anthropic: "Anthropic Messages",
 };
-export function DialogButton({ children, primary, busy, disabled, icon, ...props }) {
-  return (
-    <GlassButton
-      className={"ass-glass-button" + (primary ? " ass-glass-primary" : "")}
-      material="clear"
-      tint={0.12}
-      size="sm"
-      tempo="quick"
-      iconPosition="start"
-      icon={busy ? <Loader2 className="spin" size={15} /> : icon}
-      aria-busy={busy || undefined}
-      disabled={busy || disabled}
-      {...props}
-    >
-      {children}
-    </GlassButton>
-  );
-}
 export function Field({ label, hint, children }) {
   const id = useId();
   return (
@@ -57,6 +43,8 @@ export function Modal({
   anchorRef,
   animate = true,
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   const ref = useRef(null),
     closing = useRef(false),
     outsidePointer = useRef(null);
@@ -83,25 +71,21 @@ export function Modal({
     const observer = anchorRef ? new ResizeObserver(position) : null;
     observer?.observe(el);
     if (anchorRef) window.addEventListener("resize", position);
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const offset = el.classList.contains("provider-side-dialog")
-      ? "translateX(12px)"
-      : "translateY(6px) scale(.985)";
-    const animation = animate ? el.animate(
-      [
-        {
-          opacity: 0,
-          transform: reduce ? "none" : offset,
-        },
-        { opacity: 1, transform: "none" },
-      ],
-      { duration: reduce ? 100 : 180, easing: "cubic-bezier(0.23,1,0.32,1)" },
-    ) : null;
+    const fadeOnly = matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      (el.classList.contains("provider-card-dialog") && glassIsFast());
+    const side = el.classList.contains("provider-side-dialog");
+    const fade = animate ? el.animate([{ opacity: 0 }, { opacity: 1 }],
+      { duration: fadeOnly ? 100 : 200, easing: "ease-out" }) : null;
+    const settle = animate && !fadeOnly ? el.animate(
+      [{ transform: side ? "translateX(12px)" : "scale(.92)" }, { transform: "none" }],
+      { duration: side ? 180 : 600, easing: side ? "cubic-bezier(0.23,1,0.32,1)" : glassSurfaceSpring }) : null;
+    if (settle) followGlass(el);
     el.querySelector("[data-autofocus],input,select")?.focus({
       preventScroll: true,
     });
     return () => {
-      animation?.cancel();
+      fade?.cancel();
+      settle?.cancel();
       observer?.disconnect();
       window.removeEventListener("resize", position);
       if (el.open) el.close();
@@ -124,26 +108,29 @@ export function Modal({
       current = getComputedStyle(el);
     const from = { opacity: current.opacity, transform: current.transform };
     el.getAnimations().forEach((a) => a.cancel());
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.dataset.closing = "";
+    const fadeOnly = matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      (el.classList.contains("provider-card-dialog") && glassIsFast());
     const offset = el.classList.contains("provider-side-dialog")
       ? "translateX(12px)"
-      : "translateY(6px) scale(.985)";
+      : "scale(.97)";
     el.animate(
       [
         from,
         {
           opacity: 0,
-          transform: reduce ? "none" : offset,
+          transform: fadeOnly ? "none" : offset,
         },
       ],
       {
-        duration: reduce ? 80 : 130,
+        duration: fadeOnly ? 80 : 150,
         easing: "cubic-bezier(0.23,1,0.32,1)",
         fill: "forwards",
       },
     )
       .finished.then(onClose)
       .catch(() => {});
+    if (!fadeOnly) followGlass(el);
   }
   function outside(e) {
     if (e.target !== ref.current) return false;
@@ -159,7 +146,8 @@ export function Modal({
     <dialog
       ref={ref}
       className={"modal " + className}
-      aria-label={title}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       onPointerDown={(e) => {
         outsidePointer.current =
           e.button === 0 && outside(e) ? e.pointerId : null;
@@ -185,8 +173,8 @@ export function Modal({
     >
       <header>
         <div>
-          <h2>{title}</h2>
-          {description && <p>{description}</p>}
+          <h2 id={titleId}>{title}</h2>
+          {description && <p id={descriptionId}>{description}</p>}
         </div>
         {closeButton && (
           <GlassButton
@@ -256,7 +244,10 @@ export function ProviderEditor({
     e.preventDefault();
     setBusy(true);
     try {
-      await onSave(draft);
+      const { balance } = draft;
+      await onSave(typeof balance.scale === "string"
+        ? { ...draft, balance: { ...balance, scale: Number(balance.scale) } }
+        : draft);
       onClose();
     } catch (e) {
       setError(e.message);
@@ -429,12 +420,12 @@ export function ProviderEditor({
                   />
                 </Field>
                 <Field label="换算系数">
-                  <input
+                  <GlassTextField
                     type="number"
                     step="any"
                     min="0.000000001"
-                    value={draft.balance.scale}
-                    onChange={(e) => bal("scale", Number(e.target.value))}
+                    value={String(draft.balance.scale ?? "")}
+                    onValueChange={(value) => bal("scale", value)}
                   />
                 </Field>
               </div>

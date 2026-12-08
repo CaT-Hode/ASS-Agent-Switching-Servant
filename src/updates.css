@@ -12,18 +12,15 @@
 .update-banner > div {
   flex: 1;
 }
-.update-banner strong {
+.update-banner > div > strong {
   display: block;
   font-size: 13px;
 }
-.update-banner span {
+.update-banner > div > span {
   display: block;
   margin-top: 4px;
   font-size: 12px;
   color: light-dark(#727272, #b4b4b4);
-}
-.update-banner .text-button {
-  white-space: nowrap;
 }
 .updates-page {
   max-width: 1000px;

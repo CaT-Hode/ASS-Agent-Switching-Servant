@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { DialogButton, Modal } from "./editors.jsx";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
 import { AlertTriangle, Download } from "./icons.jsx";
 import "./config-export.css";
 
@@ -21,10 +22,8 @@ export function ExportConfigDialog({ onClose }) {
   }
   return <Modal title="导出供应商配置" className="config-export-dialog" onClose={onClose} dismissible={!saving}>
     <p className="muted">导出已配置的 API 供应商及模型，不包含 OAuth 登录令牌。</p>
-    <label className="export-secret-option">
-      <input type="checkbox" checked={includeSecrets} disabled={saving} onChange={(e) => setIncludeSecrets(e.target.checked)} />
-      包含 API 密钥及额外请求头
-    </label>
+    <GlassCheckbox className="export-secret-option" label="包含 API 密钥及额外请求头"
+      checked={includeSecrets} disabled={saving} onChange={setIncludeSecrets} />
     {includeSecrets ? <div className="export-secret-warning" role="alert">
       <AlertTriangle size={20} />
       <p><strong>密钥将以明文保存</strong><span>拿到文件即可使用这些密钥。请勿公开分享或提交到代码仓库；仅保存到可信位置。</span></p>

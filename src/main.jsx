@@ -4,7 +4,6 @@ import {
   Network,
   Activity,
   ChevronRight,
-  X,
   Monitor,
   CheckCircle2,
   AlertCircle,
@@ -22,7 +21,7 @@ import { modelKey, ModelCheckButton } from "./model-inspection.jsx";
 import { DiagnosticTime } from "./diagnostic-time.jsx";
 import { Overview } from "./overview.jsx";
 import { latestSnapshot } from "./state-snapshot.mjs";
-import { transitionUI, Presence } from './surface-motion.jsx';
+import { transitionUI } from './surface-motion.jsx';
 import { usageModelName } from './usage-view.mjs';
 import { applyTheme, useSystemTheme } from "./theme.jsx";
 import { InteractiveBrand } from "./interactive-brand.jsx";
@@ -30,6 +29,9 @@ import { AssLogo } from "./ass-logo.jsx";
 import { RustChrome } from "./rust-chrome.jsx";
 import { DiagnosticDetails } from "./diagnostic-details.jsx";
 import { getRustFrontend, loadRustFrontend } from "./rust-frontend.mjs";
+import { AssButton } from "./ass-button.jsx";
+import { Notifications, notify } from "./notifications.jsx";
+import { setGlassEffects } from "./vendor/liquid-glass/glass-effects";
 import "./theme.css";
 import "./motion.css";
 import "./disclosures.css";
@@ -45,28 +47,6 @@ const RequestMonitor = lazy(() => import('./request-monitor.jsx').then(module =>
 const pageMotion = (from, to) => getRustFrontend()?.navigationMotion(from, to) || 'fade';
 const date = (value) =>
   new Date(value).toLocaleTimeString("zh-CN", { hour12: false });
-function Button({
-  children,
-  primary = false,
-  icon: Icon,
-  busy = false,
-  ...props
-}) {
-  return (
-    <button
-      className={"button" + (primary ? " primary" : "")}
-      {...props}
-      disabled={props.disabled || busy}
-    >
-      {busy ? (
-        <Loader2 className="spin" size={16} />
-      ) : Icon ? (
-        <Icon size={16} />
-      ) : null}
-      {children}
-    </button>
-  );
-}
 function ProviderIcon({ p }) {
   return (
     <span
@@ -137,24 +117,24 @@ function Diagnostics({ state, providers, act, busy }) {
           </p>
         </div>
         <div className="page-actions">{batch?.running ? (
-          <Button
-            icon={Square}
+          <AssButton
+            icon={<Square size={16} aria-hidden="true" />}
             disabled={batch.stopping}
             onClick={() =>
               act("diag-cancel", () => api.call("diagnose-cancel"))
             }
           >
             {batch.stopping ? "正在取消…" : "取消测试"}
-          </Button>
+          </AssButton>
         ) : (
-          <Button
-            icon={Play}
+          <AssButton
+            icon={<Play size={16} aria-hidden="true" />}
             primary
             disabled={!!busy || !available || state.connections.busy}
             onClick={() => act("diag-all", () => api.call("diagnose-all"))}
           >
             一键测试
-          </Button>
+          </AssButton>
         )}</div>
       </div>
       {state.diagnosticHistoryError && (
@@ -270,8 +250,7 @@ function App() {
   const [snapshot, setState] = useState(null),
     [view, setViewLocal] = useState("overview"),
     [clientTarget, setClientTargetLocal] = useState("codex"),
-    [busy, setBusy] = useState(""),
-    [toast, setToast] = useState(null);
+    [busy, setBusy] = useState("");
   const [requestActivity, setRequestActivity] = useState(null);
   const [frontend, setFrontend] = useState(getRustFrontend);
   const [frontendError, setFrontendError] = useState("");
@@ -284,9 +263,11 @@ function App() {
         Object.entries(snapshot.connections.clients).map(([id, status]) => [id, { ...status, active: clients[id] ?? status.active }])) } };
   }, [snapshot, requestActivity]);
   const theme = state?.preferences.theme;
+  const glassEffects = state?.preferences.glassEffects;
   useLayoutEffect(() => {
     if (theme && document.documentElement.dataset.theme !== theme) applyTheme(theme);
   }, [theme]);
+  useLayoutEffect(() => { setGlassEffects(glassEffects); }, [glassEffects]);
   const [connectionRequest, setConnectionRequest] = useState(null);
   const [providerDetail, setProviderDetail] = useState(null);
   const [conversationTarget, setConversationTarget] = useState(null);
@@ -300,7 +281,7 @@ function App() {
     api
       .call("ui-preferences", input)
       .catch((e) =>
-        setToast({ error: true, message: "设置保存失败：" + e.message }),
+        notify({ error: true, message: "设置保存失败：" + e.message }),
       );
   }
   function setView(next) {
@@ -369,33 +350,27 @@ function App() {
         shownView.current = viewTarget.current = firstView;
         setClientTargetLocal(next.preferences.client);
       })
-      .catch((e) => setToast({ error: true, message: e.message }));
+      .catch((e) => notify({ error: true, message: e.message }));
     const unsubscribe = api.subscribe((next) => setState((current) => latestSnapshot(current, next)));
     const unsubscribeActivity = api.onRequestActivity(setRequestActivity);
-    const unsubscribeError = api.onStateError((message) => setToast({ error: true, message }));
+    const unsubscribeError = api.onStateError((message) => notify({ error: true, message }));
     return () => { unsubscribe(); unsubscribeActivity(); unsubscribeError(); };
   }, []);
-  useEffect(() => {
-    if (toast) {
-      const id = setTimeout(() => setToast(null), 7000);
-      return () => clearTimeout(id);
-    }
-  }, [toast]);
   async function act(key, fn, success, blocking = true) {
     if (blocking) setBusy(key);
     try {
       const r = await fn();
-      if (r?.ok === false) setToast({ error: true, message: r.message });
-      else if (success) setToast({ message: success });
+      if (r?.ok === false) notify({ error: true, message: r.message });
+      else if (success) notify({ message: success });
       else if (key === "import" && r)
-        setToast({
+        notify({
           message: `已导入 ${r.providers} 个供应商、${r.models} 个模型`,
         });
       const next = await api.call("snapshot");
       setState((current) => latestSnapshot(current, next));
       return r;
     } catch (e) {
-      setToast({
+      notify({
         error: true,
         message: e.message.replace(
           /^Error invoking remote method '[^']+': Error: /,
@@ -462,7 +437,7 @@ function App() {
           setView(id);
         }}
         onManage={() => setView('clients')}
-        onError={message => setToast({ error: true, message })} />
+        onError={message => notify({ error: true, message })} />
       <main>
         <h1 className="page-heading-accessible">{title}</h1>
         {state.startupError && (
@@ -520,7 +495,7 @@ function App() {
         ) : view === "conversations" ? (
           <Suspense fallback={<div className="empty"><Loader2 className="spin" /><p>读取对话管理…</p></div>}>
             <Conversations state={state} initialHarness={conversationTarget} initialSelection={usageConversationTarget}
-              onNotify={(message, error = false) => setToast({ message, error })}
+              onNotify={(message, error = false) => notify({ message, error })}
               onClient={(id) => { setClientTarget(id); setView("clients"); }} />
           </Suspense>
         ) : view === "settings" ? (
@@ -538,7 +513,7 @@ function App() {
           request={connectionRequest}
           onClose={() => setConnectionRequest(null)}
           onComplete={(message, error = false) => {
-            setToast({ message, error });
+            notify({ message, error });
             api
               .call("snapshot")
               .then((next) => setState((current) => latestSnapshot(current, next)))
@@ -547,18 +522,7 @@ function App() {
         />
         </Suspense>
       )}
-      <Presence show={!!toast}>
-      {toast && (
-        <div role="status" aria-live={toast.error ? "assertive" : "polite"} aria-atomic="true" className={"toast " + (toast.error ? "error" : "")}>
-          {toast.error ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
-          <span>{toast.message}</span>
-          <button onClick={() => setToast(null)} aria-label="关闭通知">
-            <X size={16} />
-          </button>
-        </div>
-      )}
-      </Presence>
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<><App /><Notifications /></>);

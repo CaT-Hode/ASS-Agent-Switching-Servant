@@ -9,6 +9,7 @@ import { ConversationMarkdown } from './conversation-markdown.mjs';
 import { ConversationHistory, HistoryBadge, HistorySource } from './conversation-history.jsx';
 import { harnessLogo } from './provider-brand.mjs';
 import { ActionMenu } from './menus.jsx';
+import { AssButton } from './ass-button.jsx';
 import { GlassButton } from './vendor/liquid-glass/glass-button';
 import { GlassSelect } from './vendor/liquid-glass/glass-select';
 import { GlassSegments } from './glass-segments.jsx';
@@ -252,7 +253,9 @@ export function ProjectConversations({ state, initialHarness, initialSelection, 
             </details>}
             <div className="conversation-transcript">{native && <HistorySource row={selected} />}<div className="conversation-message-pages"><button className="text-button" disabled={!preview?.hasEarlier} onClick={() => setBefore((n) => n + 40)}><RotateCcw size={13} />更早内容</button>
               <span>{preview?.total || 0} 条消息</span>{before > 0 && <button className="text-button" onClick={() => setBefore((n) => Math.max(0, n - 40))}>较新内容<ChevronRight size={13} /></button>}</div><Transcript value={preview} /></div>
-            <footer className="project-resume">{native ? <button className="conversation-current-account" onClick={() => onClient?.(resumeHarness)}><span>当前账户<strong>{account?.profile?.fields?.find((f) => f.id === 'email')?.value || account?.label || labels[resumeHarness]}</strong></span></button>
+            <footer className="project-resume">{native ? <AssButton className="conversation-current-account" icon={<ChevronRight aria-hidden="true" />} iconPosition="end" onClick={() => onClient?.(resumeHarness)}>
+              <span className="conversation-current-account-label">当前账户<strong>{account?.profile?.fields?.find((f) => f.id === 'email')?.value || account?.label || labels[resumeHarness]}</strong></span>
+            </AssButton>
               : <span className="conversation-retained">共享项目记录</span>}
               <div className="conversation-resume-control">{native && selected.libraryId && selected.harness === 'codex' && client?.desktop &&
                 <GlassButton className="ass-glass-button conversation-glass-icon" size="sm" tint={0.12} pull={false}

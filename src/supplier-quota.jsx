@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { RefreshCw, ExternalLink } from "./icons.jsx";
+import { ExternalLink } from "./icons.jsx";
+import { AssRefreshButton } from "./ass-refresh-button.jsx";
 import { ElapsedTime, QuotaResetTime } from "./diagnostic-time.jsx";
 import { exactTime } from "./relative-time.mjs";
 import { UsageMeter } from './usage-meter.jsx';
@@ -84,15 +85,21 @@ export function useSupplierQuota(p, state) {
   return { clientId, client, account, accounts, profile, consoleOnly, balance, queryable, loading, error, setError, refresh };
 }
 
-export function SupplierQuotaRefresh({ name, quota }) {
-  return quota.queryable && <button type="button" className="model-icon supplier-quota-refresh ass-refresh-button"
-    aria-label={name + " 刷新额度"} title="刷新额度" disabled={quota.loading} aria-busy={quota.loading} onClick={quota.refresh}>
-    <RefreshCw size={14} className={quota.loading ? "spin" : undefined} />
-  </button>;
+export function SupplierQuotaRefresh({ name, quota, size = 26 }) {
+  return quota.queryable && <AssRefreshButton
+    className="supplier-quota-refresh"
+    size={size}
+    iconSize={14}
+    aria-label={name + " 刷新额度"}
+    title="刷新额度"
+    busy={quota.loading}
+    onClick={quota.refresh}
+  />;
 }
 
-export function SupplierQuota({ p, quota, accountInHeader }) {
+export function SupplierQuota({ p, quota, accountInHeader, name = p.name }) {
   const { clientId, account, accounts, profile, consoleOnly, balance, queryable, loading, error, setError } = quota;
+  const codexSubscription = p.id === "official";
   const infoLinks = profile?.infoLinks || [];
   const fields = profile?.fields || [];
   const quotas = fields.filter((f) => f.kind === "quota");
@@ -103,15 +110,18 @@ export function SupplierQuota({ p, quota, accountInHeader }) {
   const warning = !consoleOnly && (error || profile?.error || balance?.error);
   if (!account && !queryable && !time && !infoLinks.length) return null;
   return (
-    <div className="supplier-quota" aria-label={p.name + " 额度"}>
+    <div className="supplier-quota" aria-label={name + " 额度"}>
       {!accountInHeader && <div className="supplier-quota-heading">
-        {account && <AccountPlan account={account} />}
+        {account && <AccountPlan account={account} clientId={codexSubscription ? "codex" : undefined} />}
         {accounts.length > 1 ? (
           <GlassFormSelect
             className="supplier-quota-select"
-            label={p.name + " 额度账户"}
+            label={name + " 额度账户"}
             value={account.id}
-            title="仅选择展示额度的账户，不切换客户端登录"
+            fillFromCss={codexSubscription}
+            title={codexSubscription
+              ? quotaAccountCaption(account) + "\n仅选择展示额度的账户，不切换客户端登录"
+              : "仅选择展示额度的账户，不切换客户端登录"}
             options={accounts.map(a => ({ value: a.id, label: quotaAccountCaption(a) }))}
             onValueChange={async (value) => {
               try {
@@ -137,7 +147,7 @@ export function SupplierQuota({ p, quota, accountInHeader }) {
                 : "可用余额"}
           </span>
         )}
-        <SupplierQuotaRefresh name={p.name} quota={quota} />
+        <SupplierQuotaRefresh name={name} quota={quota} size={codexSubscription ? 32 : undefined} />
       </div>}
       <div className="supplier-quota-content">
       {consoleOnly && <span className="muted tiny">{profile.note}</span>}
@@ -165,7 +175,7 @@ export function SupplierQuota({ p, quota, accountInHeader }) {
                       </strong>
                     </div>
                     <UsageMeter
-                      label={[p.name, group, q.label, "剩余额度"].filter(Boolean).join(" ")}
+                      label={[name, group, q.label, "剩余额度"].filter(Boolean).join(" ")}
                       value={q.remainingPercent}
                       quota={q}
                     />

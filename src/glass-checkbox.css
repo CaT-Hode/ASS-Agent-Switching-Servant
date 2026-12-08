@@ -1,0 +1,56 @@
+.ass-glass-checkbox [role="checkbox"] {
+  padding: 0;
+  flex: none;
+}
+
+.ass-glass-checkbox label span {
+  color: inherit;
+  font: inherit;
+}
+
+.ass-glass-checkbox [role="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--ass-control-line);
+  border-radius: inherit;
+  background: var(--ass-control-clear);
+}
+
+.ass-glass-checkbox [role="checkbox"][aria-checked="true"]::before {
+  border-color: #397257;
+  background: #397257;
+}
+
+.ass-glass-checkbox [role="checkbox"][aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 4px 5px 5px 6px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.ass-glass-checkbox [role="checkbox"]:has(canvas[width][height])::before,
+.ass-glass-checkbox [role="checkbox"]:has(canvas[width][height])::after {
+  visibility: hidden;
+}
+
+@media (forced-colors: active) {
+  .ass-glass-checkbox [role="checkbox"] canvas { display: none; }
+  .ass-glass-checkbox [role="checkbox"]:has(canvas)::before,
+  .ass-glass-checkbox [role="checkbox"]:has(canvas)::after { visibility: visible; }
+  .ass-glass-checkbox [role="checkbox"]::before {
+    border-color: ButtonText;
+    background: ButtonFace;
+  }
+  .ass-glass-checkbox [role="checkbox"][aria-checked="true"]::before {
+    border-color: Highlight;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .ass-glass-checkbox [role="checkbox"][aria-checked="true"]::after {
+    border-color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

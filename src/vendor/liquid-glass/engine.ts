@@ -16,6 +16,8 @@
 // COPY THIS FILE VERBATIM. Do not rewrite or "simplify" the shader: the look comes
 // from the exact constants below. MIT — https://github.com/bilalgursen/liquid-glass
 
+import { glassEffectsStrength, glassIsFast, subscribeGlassEffects } from './glass-effects'
+
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]
 
@@ -113,6 +115,8 @@ export type GlassLens = {
     blurEdge: number
     /** 1 = frosted (flat `color`), 0 = perfectly clear. */
     frost: number
+    /** Opacity of the foreground texture. Defaults to frost. */
+    frontOpacity?: number
     /** Frosted blur of the backdrop: a gaussian deviation in CSS px, like CSS `blur()`. 0 or omitted = sharp. */
     blur?: number
     /** How much of the frost shows over the sharp bend (0–1, default 1). */
@@ -923,6 +927,7 @@ uniform vec4 uOutline;
 uniform float uOutlineWidth;
 uniform sampler2D uBack, uFront;
 uniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;
+uniform float uFrontOpacity;
 uniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;
 uniform vec2 uRadial;
 uniform vec4 uBezel;
@@ -1595,8 +1600,8 @@ void main() {
   // ...and the line of a blob with its own glass, in its own shade.
   glass = mix(glass, vec3(uBlobLine.w), smoothstep(-uBlobLine.x - aa, -uBlobLine.x + aa, dist) * uBlobLine.y * own);
   vec4 col = mix(outsideCol, vec4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);
-  // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.
-  vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrost * step(0.5, uTextured);
+  // The front layer sits above the lens and is clipped to its shape.
+  vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrontOpacity * step(0.5, uTextured);
   outColor = fg + col * (1.0 - fg.a);
 }
 `
@@ -2105,8 +2110,9 @@ function createEngine(): GlassEngine | null {
         const dx = small ? by.nowX - by.x - (at.x - by.cx) : by.nowX - clamp(by.nowX, at.x - w / 2, at.x + w / 2)
         const dy = small ? by.nowY - by.y - (at.y - by.cy) : by.nowY - clamp(by.nowY, at.y - h / 2, at.y + h / 2)
         const limit = small ? PULL.smallReach + PULL.smallReachPerPx * size : Math.min(PULL.reachMax, PULL.reach + PULL.reachPerPx * size)
-        tx = rubberBand(dx, limit, PULL.resistance)
-        ty = rubberBand(dy, limit, PULL.resistance)
+        const strength = glassEffectsStrength()
+        tx = rubberBand(dx, limit, PULL.resistance) * strength
+        ty = rubberBand(dy, limit, PULL.resistance) * strength
         if (dt > 0) {
           s.driftX += ((at.x - by.lastX) / dt - s.driftX) * Math.min(1, dt * PULL.driftIn)
           s.driftY += ((at.y - by.lastY) / dt - s.driftY) * Math.min(1, dt * PULL.driftIn)
@@ -2156,13 +2162,13 @@ function createEngine(): GlassEngine | null {
     // The light turns in half-degree steps (one step is less than a level of rim light on an
     // 8-bit screen), and stays put while it is off: a cursor moving far away, or over glass
     // without cursor light, leaves the frame as it is.
-    const mix = m.cursorLight ? pointer.mix : 0
+    const mix = m.cursorLight ? pointer.mix * glassEffectsStrength() : 0
     const aim = mix > 0 && d > 0.5 ? (Math.round(Math.atan2(dy, dx) * (360 / Math.PI)) * Math.PI) / 360 : -Math.PI / 2
     return { aim, mix }
   }
   /** A glass's light of a press (LIGHT) as its shader takes it (uLight): centre and radius (canvas px, from the lens centre) and how white; null while it is out. */
   const shineOf = (lit: Lit, m: GlassLens): [number, number, number, number] | null => {
-    const shine = LIGHT.on && m.pointerLight !== false ? clamp(lit.glow.x) : 0
+    const shine = LIGHT.on && m.pointerLight !== false ? clamp(lit.glow.x) * glassEffectsStrength() : 0
     if (shine <= 0) return null
     const pageL = 0.2126 * m.surface[0] + 0.7152 * m.surface[1] + 0.0722 * m.surface[2]
     // (A press on a surface beside the control takes the surface's size, not the control's.)
@@ -2566,6 +2572,7 @@ function createEngine(): GlassEngine | null {
     // Blur level follows screen density (reference: 2.27 device px per design unit).
     set('uBlurShift', Math.log2(Math.max((unit * dpr) / 2.27, 1e-3)))
     set('uFrost', r?.frost ?? 0)
+    set('uFrontOpacity', r?.frontOpacity ?? r?.frost ?? 0)
     set('uBackSkip', skip)
     set('uFrostBlur', Math.max(0, r?.blur ?? 0) / unit)
     set('uFrostMix', clamp(r?.blurMix ?? 1))
@@ -2575,7 +2582,8 @@ function createEngine(): GlassEngine | null {
     // Bezel bend: the bevel's width and the pull at the edge, in design units.
     const bezel = r?.bezel && r.bezel.depth > 0 ? r.bezel : undefined
     set('uBezel', bezel ? bezel.depth / unit : 0, bezel ? bezel.bend / unit : 0, bezel ? clamp(bezel.zoom ?? 1, 0.25, 8) : 1, bezel ? Math.max(0, bezel.split ?? 0) : 0)
-    set('uBezelShine', bezel ? clamp(bezel.shine ?? 0) : 0)
+    const strength = glassEffectsStrength()
+    set('uBezelShine', bezel ? clamp(bezel.shine ?? 0) * strength : 0)
     set('uCssPx', 1 / unit)
     set('uSize', devW, devH)
     set('uUnit', unit * dpr)
@@ -2652,8 +2660,8 @@ function createEngine(): GlassEngine | null {
     set('uLightDir', Math.cos(aim), Math.sin(aim))
     set('uLightMix', lightMix)
     const glow = m.glow ?? flashOf(v)
-    set('uGlow', (glow?.x ?? 0) / unit, (glow?.y ?? 0) / unit, (glow?.r ?? 0) / unit, Math.max(0, glow?.amount ?? 0))
-    set('uGlowHalo', glow?.halo ? (glow.halo.around === 'blob' && blob ? 2 : 1) : 0, clamp(glow?.halo?.amount ?? 0))
+    set('uGlow', (glow?.x ?? 0) / unit, (glow?.y ?? 0) / unit, (glow?.r ?? 0) / unit, Math.max(0, glow?.amount ?? 0) * strength)
+    set('uGlowHalo', glow?.halo ? (glow.halo.around === 'blob' && blob ? 2 : 1) : 0, clamp(glow?.halo?.amount ?? 0) * strength)
     set('uGlowBlob', clamp(glow?.blob ?? 1))
     // Pointer light: what the pointer is doing to this glass is worked out here, where the
     // glass's place on screen is fresh; the light itself is advanced once a frame (stepLight).
@@ -2890,11 +2898,12 @@ function createEngine(): GlassEngine | null {
     for (const v of views) v.dirty = true
     wake()
   }
+  subscribeGlassEffects(invalidateAll)
 
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (e.pointerType !== 'mouse') return
+      if (glassIsFast() || e.pointerType !== 'mouse') return
       pointer.x = e.clientX
       pointer.y = e.clientY
       pointer.active = true
@@ -3189,7 +3198,7 @@ let engine: GlassEngine | null | undefined
 
 /** The shared engine (created on first use, client only). `null` = no WebGL2: use the CSS look. */
 export function getGlassEngine(): GlassEngine | null {
-  if (typeof window === 'undefined') return null
+  if (typeof window === 'undefined' || glassIsFast()) return null
   if (engine === undefined) engine = createEngine()
   return engine
 }

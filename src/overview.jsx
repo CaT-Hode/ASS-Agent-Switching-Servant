@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UsageMeter } from './usage-meter.jsx';
 import {
   Activity,
@@ -29,8 +29,14 @@ import { QuotaHistory, ResetCreditDetails } from "./quota-monitor.jsx";
 import { UsageDrilldown } from "./usage-drilldown.jsx";
 import { harnessLogo } from "./provider-brand.mjs";
 import { GlassSegments } from "./glass-segments.jsx";
+import { AssButton } from "./ass-button.jsx";
+import { AssRefreshButton } from "./ass-refresh-button.jsx";
+import { glassIsFast } from "./vendor/liquid-glass/glass-effects";
 import "./overview.css";
 const api = window.ass;
+const emptyUsage = { rows: [], sources: [] };
+const defaultUsageOptions = { client: "all", range: "month", tab: "activity", group: "client" };
+const codexQuotaTitles = new Map([["5h", "5 小时额度"], ["周", "每周额度"]]);
 const count = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 0 });
 const hasQuotaCard = (row) =>
   overviewAccountPriority(row) > 0 || (row.client.id === "antigravity" && row.canRefresh);
@@ -42,16 +48,6 @@ const compact = (n) =>
       : n >= 1e3
         ? (n / 1e3).toFixed(1) + "K"
         : count(n);
-function UsageRefreshGlyph({ busy = false, large = false }) {
-  return (
-    <span
-      className={`usage-refresh-glyph${busy ? " is-reading" : ""}${large ? " is-large" : ""}`}
-      aria-hidden="true"
-    >
-      <RefreshCw size={large ? 20 : 16} strokeWidth={1.7} />
-    </span>
-  );
-}
 function DayDetail({ data }) {
   return (
     <span className="usage-day-detail" role="status">
@@ -170,7 +166,7 @@ function PeriodHeatmap({ stats, selected, onSelect, onDrill }) {
     </div>
   );
 }
-function Heatmap({ stats, selected, onSelect, onDrill }) {
+const Heatmap = memo(function Heatmap({ stats, selected, onSelect, onDrill }) {
   if (stats.grain === "hour")
     return <PeriodHeatmap {...{ stats, selected, onSelect, onDrill }} />;
   const max = Math.max(1, ...stats.timeline.map((d) => d.calls));
@@ -211,8 +207,8 @@ function Heatmap({ stats, selected, onSelect, onDrill }) {
       <HeatFooter selected={selected} />
     </div>
   );
-}
-function TokenChart({ stats, selected, onSelect, onDrill }) {
+});
+const TokenChart = memo(function TokenChart({ stats, selected, onSelect, onDrill }) {
   const max = Math.max(1, ...stats.timeline.map((d) => d.input + d.output));
   return (
     <>
@@ -278,8 +274,8 @@ function TokenChart({ stats, selected, onSelect, onDrill }) {
       <DayDetail data={selected} />
     </>
   );
-}
-function DailyOnly({ stats, onDrill }) {
+});
+const DailyOnly = memo(function DailyOnly({ stats, onDrill }) {
   if (!stats.unallocated.observations) return null;
   return (
     <details className="usage-daily-only">
@@ -303,13 +299,14 @@ function DailyOnly({ stats, onDrill }) {
       </dl>
     </details>
   );
-}
-function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
+});
+const AccountCard = memo(function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
   const { account: a } = row;
   const logo = harnessLogo(row.client.id);
   const antigravity = row.client.id === "antigravity";
-  const codex = row.client.id === "codex" && a.kind !== "api";
-  const monitored = a.kind !== "api" && ["antigravity", "claude", "codex"].includes(row.client.id);
+  const subscriptionClient = a.kind === "api" ? null : row.client.id;
+  const codex = subscriptionClient === "codex";
+  const monitored = ["antigravity", "claude", "codex"].includes(subscriptionClient);
   const pinnedKey = monitor.pinned?.[row.quotaKey];
   const pinned = row.quotas.find(field => quotaWindowKey(field) === pinnedKey);
   const tightest = antigravity && row.quotas.length > 1
@@ -330,15 +327,15 @@ function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
     {row.error && <span className="danger" title={row.error}>刷新失败</span>}
   </>;
   const renderQuota = (q) => {
-    const title = codex && q.label === "5h" ? "5 小时额度"
-      : codex && q.label === "周" ? "每周额度" : q.label;
+    const title = (codex ? codexQuotaTitles.get(q.label) : undefined) ?? q.label;
     const label = [q.group, title].filter(Boolean).join(" · ");
     const key = quotaWindowKey(q);
+    const isPinned = q === pinned;
     const observed = row.quotaHistory?.[key]?.at(-1);
     const low = monitor.lowThreshold > 0 && hasFreshQuotaSample(observed, now) && q.remainingPercent <= monitor.lowThreshold;
     return (
       <div className="overview-quota-window" key={key} data-tightest={q === tightest || undefined}
-        data-pinned={q === pinned || undefined} data-low={low || undefined}>
+        data-pinned={isPinned || undefined} data-low={low || undefined}>
         <div className="overview-quota-title">
           <span>{title}</span>
           <strong>
@@ -347,15 +344,19 @@ function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
         </div>
         <UsageMeter label={label + " 剩余额度"} value={q.remainingPercent} quota={q} />
         <div className="overview-quota-reset">
-          {q.resetsAt ? <QuotaResetTime value={q.resetsAt} /> : <span>重置时间未知</span>}
-          {codex && q.resetsAt && <time dateTime={q.resetsAt}>{quotaDateTime(q.resetsAt)}</time>}
+          {q.resetsAt ? <>
+            <QuotaResetTime value={q.resetsAt} />
+            {codex && <time dateTime={q.resetsAt}>{quotaDateTime(q.resetsAt)}</time>}
+          </> : <span>重置时间未知</span>}
         </div>
         {monitored && <div className="overview-quota-actions">
-          <button type="button" className="overview-quota-pin" aria-pressed={q === pinned}
-            aria-label={(q === pinned ? "取消关注 " : "关注 ") + label}
-            onClick={() => changeMonitor({ pinned: { [row.quotaKey]: q === pinned ? null : key } })}>
-            <Pin size={12} />{q === pinned ? "已关注" : "关注"}
-          </button>
+          <AssButton className="overview-quota-pin-button" aria-pressed={isPinned}
+            aria-label={(isPinned ? "取消关注 " : "关注 ") + label}
+            icon={<Pin aria-hidden="true" />}
+            primary={isPinned}
+            onClick={() => changeMonitor({ pinned: { [row.quotaKey]: isPinned ? null : key } })}>
+            {isPinned ? "已关注" : "关注"}
+          </AssButton>
           {low && <span className="overview-quota-low">低额度</span>}
           {q === tightest && <span className="overview-quota-tightest">最紧窗口</span>}
         </div>}
@@ -377,19 +378,14 @@ function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
           </span>
         </div>
         {row.canRefresh && (
-          <button
-            className="model-icon ass-refresh-button"
+          <AssRefreshButton
             aria-label={row.name + " 刷新额度"}
             title="刷新额度"
             disabled={!!busy}
-            aria-busy={busy === row.key}
+            busy={busy === row.key}
+            iconSize={14}
             onClick={() => refresh(row)}
-          >
-            <RefreshCw
-              size={14}
-              className={busy === row.key ? "spin" : undefined}
-            />
-          </button>
+          />
         )}
       </header>
       {antigravity && <div className="overview-account-meta">
@@ -425,19 +421,32 @@ function AccountCard({ row, refresh, busy, monitor, changeMonitor, now }) {
       {!antigravity && <footer>{accountStatus}</footer>}
     </article>
   );
-}
+});
 export function Overview({ state, act, setView, setClientTarget, onOpenUsageConversation }) {
-  const savedOptions = state.preferences.usage || {
-    client: "all",
-    range: "month",
-    tab: "activity",
-    group: "client",
-  };
-  const clients = detectedClients(state);
+  const savedOptions = state.preferences.usage || defaultUsageOptions;
+  const [requested, selectOptions] = useState(savedOptions);
+  const pendingPreferences = useRef(null);
+  const savingPreferences = useRef(false);
+  const lastSavedOptions = useRef(savedOptions);
+  useEffect(() => {
+    if (savingPreferences.current) return;
+    lastSavedOptions.current = savedOptions;
+    selectOptions(savedOptions);
+  }, [savedOptions]);
+  const usage = state.usage || emptyUsage;
+  const clients = useMemo(() => detectedClients(state), [state.harnesses.clients, usage.sources]);
   const readyAccounts = clients.map(client => client.accounts.filter(account => account.ready).length);
-  const visibleIds = new Set(clients.map((c) => c.id));
-  const options = { ...savedOptions, client: visibleIds.has(savedOptions.client) ? savedOptions.client : "all" };
-  const usage = state.usage || { rows: [], sources: [] };
+  const visibleIds = useMemo(() => new Set(clients.map((c) => c.id)), [clients]);
+  const requestedClient = visibleIds.has(requested.client) ? requested.client : "all";
+  const { range, tab, group } = requested;
+  const [options, setOptions] = useState(() => ({ client: requestedClient, range, tab, group }));
+  useEffect(() => {
+    if (options.client === requestedClient && options.range === range && options.tab === tab && options.group === group) return;
+    const skipDelay = glassIsFast() || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Let the lens begin moving before aggregating and rendering the requested data.
+    const timer = setTimeout(() => startTransition(() => setOptions({ client: requestedClient, range, tab, group })), skipDelay ? 0 : 150);
+    return () => clearTimeout(timer);
+  }, [requestedClient, range, tab, group, options]);
   const [selected, setSelected] = useState(null),
     [refreshing, setRefreshing] = useState("");
   const [drill, setDrill] = useState(null);
@@ -445,22 +454,38 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
   const [today, setToday] = useState(() => new Date());
   const stats = useMemo(
     () => summarize(usage.rows.filter((r) => visibleIds.has(r.client)), options, today),
-    [usage.rows, options.client, options.range, options.group, today, clients.map((c) => c.id).join(",")],
+    [usage.rows, options.client, options.range, options.group, today, visibleIds],
   );
-  const accounts = overviewAccounts(state, options.client);
+  const accounts = useMemo(() => overviewAccounts(state, options.client), [state, options.client]);
   const quotaAccounts = accounts.filter(hasQuotaCard);
   const otherAccounts = accounts.filter((row) => !hasQuotaCard(row));
   const quotaMonitor = state.preferences.quotaMonitor || {};
-  const quotaNow = Date.now();
-  const changeQuotaMonitor = patch => act("quota-monitor", () => api.call("ui-preferences", { quotaMonitor: patch }));
+  const quotaNow = useMemo(() => Date.now(), [state, today]);
+  const changeQuotaMonitor = useCallback(patch => act("quota-monitor", () => api.call("ui-preferences", { quotaMonitor: patch })), [act]);
   const filteredSources = usage.sources.filter(
     (s) => visibleIds.has(s.client) && (options.client === "all" || s.client === options.client),
   );
   const change = (patch) => {
     setSelected(null);
     setDrill(null);
-    act("usage-options", () => api.call("ui-preferences", { usage: patch }), undefined, false);
+    selectOptions(current => ({ ...current, ...patch }));
+    pendingPreferences.current = { ...pendingPreferences.current, ...patch };
+    if (!savingPreferences.current) void savePreferences();
   };
+  async function savePreferences() {
+    savingPreferences.current = true;
+    try {
+      while (pendingPreferences.current) {
+        const usage = pendingPreferences.current;
+        pendingPreferences.current = null;
+        const result = await act("usage-options", () => api.call("ui-preferences", { usage }), undefined, false);
+        if (result?.usage) lastSavedOptions.current = { ...lastSavedOptions.current, ...result.usage };
+      }
+    } finally {
+      savingPreferences.current = false;
+      selectOptions(lastSavedOptions.current);
+    }
+  }
   const refresh = () => act("usage-refresh", () => api.call("usage-refresh"));
   useEffect(() => {
     const read = () => {
@@ -473,7 +498,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
     const timer = setInterval(read, 60000);
     return () => clearInterval(timer);
   }, []);
-  async function refreshAccount(row) {
+  const refreshAccount = useCallback(async (row) => {
     setRefreshing(row.key);
     try {
       await act("quota-" + row.key, () =>
@@ -482,23 +507,23 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
     } finally {
       setRefreshing("");
     }
-  }
+  }, [act]);
   const hasData = stats.total.observations > 0;
   const day = selected && stats.timeline.find((d) => d.key === selected.key);
   const hasTimedData = stats.timeline.some((d) => d.observations > 0);
-  function openDrill(label, query, trigger) {
+  const openDrill = useCallback((label, query, trigger) => {
     drillOpener.current = trigger;
     setDrill({ label, query: {
       from: stats.from, to: stats.to, cutoffDay: stats.to, cutoffHour: today.getHours(),
       filterClients: options.client === 'all' ? [...visibleIds] : [options.client], ...query,
     } });
-  }
-  function openPeriod(bucket, trigger) {
+  }, [stats.from, stats.to, today, options.client, visibleIds]);
+  const openPeriod = useCallback((bucket, trigger) => {
     openDrill(bucket.label || bucket.day, { from: bucket.day, to: bucket.day,
       ...(Number.isInteger(bucket.hour) ? { hours: [bucket.hour, bucket.hour + stats.periodHours] } : {}),
       ...(bucket.key.endsWith('-daily') ? { dayOnly: true } : {}),
     }, trigger);
-  }
+  }, [openDrill, stats.periodHours]);
   function closeDrill() {
     setDrill(null);
     drillOpener.current?.focus();
@@ -508,7 +533,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
       <GlassSegments
         className="overview-client-tabs"
         label="用量客户端"
-        value={options.client}
+        value={requestedClient}
         onChange={(client) => change({ client })}
         items={[["all", <><Layers size={16} />汇总</>], ...clients.map((client, index) => [client.id, <>
           <span className={readyAccounts[index] ? "client-presence present" : "client-presence"} />
@@ -519,7 +544,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
       <div className="usage-toolbar">
         <GlassSegments
           label="用量视图"
-          value={options.tab}
+          value={tab}
           items={[
             ["activity", "活跃趋势"],
             ["tokens", "Token"],
@@ -528,10 +553,10 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           onChange={(tab) => change({ tab })}
         />
         <div className="actions">
-          {options.tab !== "quota" && (
+          {tab !== "quota" && (
             <GlassSegments
               label="统计时间范围"
-              value={options.range}
+              value={range}
               items={[
                 ["week", "本周"],
                 ["month", "本月"],
@@ -540,22 +565,20 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
               onChange={(range) => change({ range })}
             />
           )}
-          <button
-            type="button"
-            className="usage-refresh-button ass-refresh-button"
+          <AssRefreshButton
             aria-label="刷新本地用量"
             aria-disabled={usage.loading === true}
-            aria-busy={usage.loading === true}
+            busy={usage.loading === true}
+            size={40}
+            iconSize={16}
             title={usage.loading ? "读取本地用量…" : "刷新本地用量"}
-            onClick={() => { if (!usage.loading) refresh(); }}
-          >
-            <UsageRefreshGlyph busy={usage.loading} />
-          </button>
+            onClick={refresh}
+          />
         </div>
       </div>
       {options.tab !== "quota" && (
         <>
-          <div className="usage-kpis">
+          <div className="usage-kpis" data-glass-skip="">
             {[
               ["总 Token", stats.total.input + stats.total.output, Layers],
               ["输入", stats.total.input, ArrowDownLeft],
@@ -575,6 +598,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           </div>
           <section
             className="usage-chart-panel"
+            data-glass-skip=""
             aria-label={options.tab === "tokens" ? "Token 趋势" : "活跃趋势"}
           >
             <header>
@@ -595,7 +619,9 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
             </header>
             {usage.loading && !usage.updatedAt ? (
               <div className="usage-empty usage-loading" role="status">
-                <UsageRefreshGlyph busy large />
+                <span className="usage-refresh-glyph" aria-hidden="true">
+                  <RefreshCw size={20} strokeWidth={1.7} />
+                </span>
                 <span>读取本地用量…</span>
               </div>
             ) : !hasData ? (
@@ -639,7 +665,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
               <h2>用量分类</h2>
               <GlassSegments
                 label="分类维度"
-                value={options.group}
+                value={group}
                 items={[
                   ["client", "客户端"],
                   ["model", "模型"],
@@ -648,7 +674,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
               />
             </header>
             {stats.groups.length ? (
-              <div className="usage-group-list">
+              <div className="usage-group-list" data-glass-skip="">
                 {stats.groups.map((g) => (
                   <button type="button" className="usage-group" key={g.name}
                     onClick={(event) => openDrill(g.name, options.group === 'model' ? { model: g.name } : {
@@ -687,16 +713,17 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           <h2>
             账户与额度 <span className="count">{quotaAccounts.length}</span>
           </h2>
-          <button
-            className="text-button ass-glass-quiet"
+          <AssButton
+            className="overview-manage-accounts"
+            icon={<ChevronRight aria-hidden="true" />}
+            iconPosition="end"
             onClick={() => {
-              if (options.client !== "all") setClientTarget(options.client);
+              if (requestedClient !== "all") setClientTarget(requestedClient);
               setView("clients");
             }}
           >
             管理账户
-            <ChevronRight size={14} />
-          </button>
+          </AssButton>
         </header>
         {quotaAccounts.length ? (
           <div className="overview-accounts-grid">

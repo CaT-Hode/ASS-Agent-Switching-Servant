@@ -329,9 +329,12 @@ class HarnessManager {
     return [...native, ...agy, ...SPECS.filter((s) => s.oauth && !s.nativeLoginOnly).flatMap(({ id }) => [
       ...this.nativeLocations(id)
         .map((dir) => ({ harness: id, dir, native: true })),
-      ...this.state.profiles.filter((p) => p.harness === id)
+      ...this.visibleProfiles(id)
         .map((p) => ({ harness: id, dir: this.root(id, p.id), native: false })),
     ])];
+  }
+  visibleProfiles(harness) {
+    return this.state.profiles.filter((profile) => profile.harness === harness && profile.id !== this.pendingCodexLogin);
   }
   oauthHistoryAllows(id, provider) {
     if (id === "kimi") return /^kimi:[a-f0-9]{20}$/.test(provider);
@@ -646,8 +649,7 @@ class HarnessManager {
             );
         const accounts = [
           ...nativeAccounts,
-          ...this.state.profiles
-            .filter((p) => p.harness === s.id)
+          ...this.visibleProfiles(s.id)
             .flatMap((p) => {
               const status = inspectCredentials(s.id, this.root(s.id, p.id));
               const rows = status.rows.length
@@ -736,7 +738,7 @@ class HarnessManager {
       }),
     };
   }
-  add(harness, label, oauthProvider = "") {
+  add(harness, label, oauthProvider = "", { select = true } = {}) {
     const s = this.spec(harness);
     this.assertManaged(harness);
     if (!s.oauth) throw new Error("此客户端只管理对应官方 API 账户");
@@ -753,11 +755,36 @@ class HarnessManager {
       label: label.trim().slice(0, 60),
       oauthProvider,
     };
-    fs.mkdirSync(this.root(harness, p.id), { recursive: true });
-    this.state.profiles.push(p);
-    this.state.selected[harness] = p.id;
-    this.save();
+    const dir = this.root(harness, p.id);
+    safePath(dir);
+    fs.mkdirSync(dir, { recursive: true });
+    const previous = this.state.profiles;
+    const saved = this.state.selected[harness];
+    this.state.profiles = [...previous, p];
+    if (select) this.state.selected[harness] = p.id;
+    try { this.save(); }
+    catch (error) {
+      this.state.profiles = previous;
+      if (select) {
+        if (saved === undefined) delete this.state.selected[harness];
+        else this.state.selected[harness] = saved;
+      }
+      try { fs.rmdirSync(dir); } catch {}
+      throw error;
+    }
     return p.id;
+  }
+  discardPendingCodexLogin(id) {
+    if (id !== this.pendingCodexLogin) return;
+    const dir = this.root("codex", id);
+    const auth = path.join(dir, "auth.json");
+    safePath(auth);
+    if (fs.lstatSync(auth, { throwIfNoEntry: false })) return;
+    const previous = this.state.profiles;
+    this.state.profiles = previous.filter((p) => p.harness !== "codex" || p.id !== id);
+    try { this.save(); }
+    catch (error) { this.state.profiles = previous; throw error; }
+    try { fs.rmdirSync(dir); } catch {}
   }
   select(harness, id) {
     this.assertManaged(harness);

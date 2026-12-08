@@ -24,7 +24,7 @@
   font-size: 13px;
 }
 .ass-glass-field > input.ass-glass-input[readonly] { color: var(--muted); }
-.ass-glass-field > input.ass-glass-input:focus-visible {
+.ass-glass-field:not(.ass-glass-search) > input.ass-glass-input:focus-visible {
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .ass-glass-field > input::-webkit-search-cancel-button { appearance: none; }

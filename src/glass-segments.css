@@ -19,6 +19,8 @@
   background-color: light-dark(rgb(251 253 251 / 78%), rgb(136 153 144 / 25%));
 }
 
+.glass-segments[data-glass-settling] .glass-segments-highlight { opacity: 1; }
+
 /* Keep keyboard feedback inside the active option. */
 .glass-segments > [role="radio"]:focus-visible {
   outline: 2px solid var(--accent);

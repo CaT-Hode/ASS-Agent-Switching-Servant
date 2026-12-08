@@ -8,14 +8,16 @@ import {
 } from "./vendor/liquid-glass/glass-dropdown-menu";
 import "./liquid-glass.css";
 
-export default function GlassActionMenu({ label, items, disabled = false, triggerRef, container, compact, host }) {
-  return <GlassDropdownMenu tempo="quick">
+export default function GlassActionMenu({ label, items, disabled = false, triggerRef, container, compact, host, renderGlass, fillFromCss, onOpenChange, onOpenChangeComplete }) {
+  return <GlassDropdownMenu tempo="quick" {...{ onOpenChange, onOpenChangeComplete }}>
     <GlassDropdownMenuTrigger
       ref={triggerRef}
       className={compact ? "icon-button ass-compact-menu-trigger ass-glass-menu-trigger" : "w-10 !px-0 ass-glass-menu-trigger"}
       aria-label={label}
       title={label}
       disabled={disabled}
+      renderGlass={renderGlass}
+      data-glass-fill={fillFromCss ? "" : undefined}
     >
       <MenuIcon size={18} aria-hidden="true" />
     </GlassDropdownMenuTrigger>

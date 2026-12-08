@@ -19,7 +19,6 @@
 :root[data-ui-transition]::view-transition-old(ass-content) { animation: surface-out var(--surface-exit-duration) var(--ease-out) both; }
 :root[data-ui-transition]::view-transition-new(ass-content) { animation: surface-in var(--surface-enter-duration) var(--ease-out) both; }
 .motion-presence { display: contents; }
-.motion-presence > .toast { animation: none; }
 @keyframes surface-in { from { opacity: 0; transform: var(--surface-enter, translateY(6px)); } to { opacity: 1; transform: none; } }
 @keyframes surface-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: var(--surface-exit, translateY(-4px)); } }
 @keyframes bars-rise { from { transform: scaleY(0); opacity: .4; } to { transform: scaleY(1); opacity: 1; } }

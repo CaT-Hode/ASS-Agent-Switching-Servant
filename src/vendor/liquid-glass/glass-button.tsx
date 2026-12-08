@@ -23,7 +23,7 @@ import { Button } from '@ui-sdk/react/button'
 import { Children, cloneElement, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 
 import type { GlassTempo } from './engine'
-import { GlassLayer, GlassSwap, type GlassMaterial } from './glass-layer'
+import { GlassLayer, GlassSwap, glassHost, type GlassMaterial } from './glass-layer'
 
 export type GlassButtonSize = 'sm' | 'md' | 'lg' | 'xl'
 
@@ -41,6 +41,8 @@ export type GlassButtonProps = {
   pull?: boolean
   /** Render the glass on the single child element (e.g. a router `<Link>`) instead of a `<button>`. */
   asChild?: boolean
+  /** Keep the button and its fallback styling while the glass layer is inactive. */
+  renderGlass?: boolean
   /** `quick`: a label or an icon that changes comes in over 250 ms instead of about 400 (Emil Kowalski's timings). Default: the page's tempo (`setGlassTempo`), else `default`. */
   tempo?: GlassTempo
   className?: string
@@ -70,6 +72,7 @@ export function GlassButton({
   tint,
   pull = true,
   asChild = false,
+  renderGlass = true,
   tempo,
   className = '',
   type = 'button',
@@ -80,10 +83,11 @@ export function GlassButton({
   const own = asChild ? `${(Children.only(children) as ReactElement<{ className?: string }>).props.className ?? ''} ${className}` : className
   const corners = /(^|\s)!?rounded-/.test(own) ? '' : 'rounded-full'
   const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-semibold whitespace-nowrap select-none outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${fallback[material]}`
+  const { hostProps, layer } = glassHost(renderGlass, <GlassLayer material={material} tint={tint} pull={pull} />)
   // The glass layer must be the host's first child.
   const content = (label: ReactNode) => (
     <>
-      <GlassLayer material={material} tint={tint} pull={pull} />
+      {layer}
       {/* A label or an icon that changes comes in out of a blur, as in every glass button (GlassSwap). */}
       {icon && iconPosition === 'start' && <GlassSwap>{icon}</GlassSwap>}
       <GlassSwap>{label}</GlassSwap>
@@ -94,12 +98,12 @@ export function GlassButton({
     const child = Children.only(children) as ReactElement<{ className?: string; children?: ReactNode }>
     return cloneElement(
       child,
-      { ...rest, 'data-glass-host': '', 'data-glass-tempo': tempo, className: `${classes} ${child.props.className ?? ''} ${className}` } as Record<string, unknown>,
+      { ...rest, ...hostProps, 'data-glass-tempo': tempo, className: `${classes} ${child.props.className ?? ''} ${className}` } as Record<string, unknown>,
       content(child.props.children),
     )
   }
   return (
-    <Button data-glass-host="" data-glass-tempo={tempo} type={type} className={`${classes} ${className}`} {...rest}>
+    <Button {...hostProps} data-glass-tempo={tempo} type={type} className={`${classes} ${className}`} {...rest}>
       {content(children)}
     </Button>
   )

@@ -613,35 +613,6 @@ input[readonly] {
   font-size: 12px;
   margin: 10px 0;
 }
-.toast {
-  position: fixed;
-  bottom: 25px;
-  left: 50%;
-  transform: translateX(-40%);
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 15px 19px;
-  background: light-dark(#313332, #313332);
-  color: light-dark(white, #ffffff);
-  border-radius: 8px;
-  box-shadow: 0 8px 35px light-dark(#2d302e33, #00000033);
-  z-index: 50;
-  max-width: 720px;
-  font-size: 13px;
-}
-.toast.error {
-  background: light-dark(#a63b4b, #a63b4b);
-}
-.toast button {
-  background: none;
-  border: 0;
-  color: light-dark(#fff, #ffffff);
-  display: flex;
-}
-.toast > svg {
-  flex: none;
-}
 .spin {
   animation: spin 1s linear infinite;
 }

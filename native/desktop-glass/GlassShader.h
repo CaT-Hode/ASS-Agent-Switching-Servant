@@ -148,7 +148,8 @@ float4 LightPS(Vary input):SV_TARGET {
  }
  return blendLightHistory(cell,current);
 }
-float cursorLight(float2 uv,float2 normal){
+)HLSL"
+R"HLSL(float cursorLight(float2 uv,float2 normal){
  float2 ray=pointer.xy-uv*viewport.xy;
  float distanceDip=length(ray)/viewport.z;
  float reach=1-smoothstep(10,160,distanceDip);

@@ -380,7 +380,8 @@ dd {
   border: 1px solid var(--border);
   outline: none;
   border-radius: 18px;
-  background: light-dark(#fff, #242424);
+  background: light-dark(rgb(250 253 251 / .78), rgb(33 37 34 / .82));
+  backdrop-filter: blur(10.25px) saturate(1.2);
   color: var(--ink);
   box-shadow:
     0 8px 30px light-dark(#21232222, #00000022),
@@ -581,48 +582,6 @@ input[readonly]:not([type="range"]) {
   color: light-dark(#a12a3d, #ff8f9c);
   border-color: light-dark(#f0c9d2, #634546);
 }
-.toast {
-  left: auto;
-  z-index: 1100;
-  right: 25px;
-  bottom: 24px;
-  transform: none;
-  max-width: 610px;
-  box-shadow: 0 5px 25px light-dark(#30323124, #00000024);
-  border: 1px solid var(--border);
-  background: light-dark(#fff, #242424);
-  color: light-dark(#4e5350, #e7ece9);
-  border-radius: 12px;
-  padding: 14px 17px;
-  font-size: 12px;
-}
-.toast > svg {
-  color: light-dark(#188455, #70d8ac);
-}
-.toast button {
-  color: light-dark(#737373, #b4b4b4);
-}
-.toast.error {
-  background: light-dark(#fff6f6, #2f3130);
-  color: light-dark(#a12a3d, #ff8f9c);
-  border-color: light-dark(#e7c4cb, #634546);
-}
-.toast.error > svg {
-  color: light-dark(#b63546, #ff8f9c);
-}
-.toast {
-  animation: toast-enter 180ms var(--ease-out);
-}
-@keyframes toast-enter {
-  from {
-    opacity: 0;
-    translate: 0 6px;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
 @media (hover: hover) and (pointer: fine) {
   .button:not(.primary):hover:not(:disabled) {
     background: light-dark(#f9faf9, #242424);
@@ -641,19 +600,15 @@ input[readonly]:not([type="range"]) {
   .button:active {
     transform: none !important;
   }
-  .toast {
-    animation: toast-fade 100ms ease-out !important;
-  }
   .spin {
     animation: none !important;
   }
 }
-@keyframes toast-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .modal {
+    background: var(--panel) !important;
+    border-color: var(--border) !important;
+    backdrop-filter: none !important;
   }
 }
 @media (prefers-reduced-transparency: reduce) {

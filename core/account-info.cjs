@@ -354,6 +354,10 @@ function parseRemote(id, data, secrets = []) {
   if (id.endsWith("-subscription")) {
     const fields = parseSubscription(id.split("-")[0], data);
     if (!fields.length) throw Error("未返回订阅额度窗口");
+    if (id === "openai-subscription") {
+      const plan = field("plan", "套餐", data?.plan_type ?? data?.planType, secrets);
+      if (plan) fields.push(plan);
+    }
     return fields;
   }
   const fields = [],

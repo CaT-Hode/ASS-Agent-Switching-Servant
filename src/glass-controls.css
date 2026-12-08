@@ -34,19 +34,12 @@
   border: 1px solid var(--ass-control-line);
   box-shadow: var(--ass-control-glint);
 }
-.app-shell .toast button {
-  border-radius: 50%;
-  background: rgb(255 255 255 / .10);
-}
-.app-shell .toast button:hover {
-  background: rgb(255 255 255 / .22);
-}
-.app-shell :is(.usage-refresh-button, .overview-quota-pin, .supplier-quota-refresh, .usage-drill-trigger, .ass-glass-quiet) {
+.app-shell :is(.usage-drill-trigger, .ass-glass-quiet) {
   background: var(--ass-control-clear);
   border-color: var(--ass-control-line);
   box-shadow: var(--ass-control-glint);
 }
-.app-shell :is(.usage-refresh-button, .overview-quota-pin, .supplier-quota-refresh, .usage-drill-trigger, .ass-glass-quiet):is(:hover, [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) {
+.app-shell :is(.usage-drill-trigger, .ass-glass-quiet):is(:hover, [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) {
   background: var(--ass-control-hover);
 }
 .app-shell :is(.usage-drill-trigger, .ass-glass-quiet) {
@@ -58,7 +51,7 @@
   background: var(--ass-control-hover);
   box-shadow: var(--ass-control-glint);
 }
-.app-shell :is(.settings-select, .settings-range-number, select) {
+.app-shell :is(.settings-range-number, select) {
   background-color: var(--ass-control-clear);
   border-color: var(--ass-control-line);
 }
@@ -89,33 +82,6 @@
   background: var(--ass-control-hover);
 }
 
-.ass-glass-lens {
-  position: relative;
-  isolation: isolate;
-}
-.ass-glass-lens::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--ass-lens-width, 0);
-  height: var(--ass-lens-height, 0);
-  transform: translate(var(--ass-lens-x, 0), var(--ass-lens-y, 0));
-  border: 1px solid var(--ass-control-line);
-  border-radius: 9px;
-  background: var(--ass-control-hover);
-  box-shadow: var(--ass-control-glint);
-  pointer-events: none;
-  opacity: 0;
-  z-index: -1;
-  transition: transform 170ms var(--ass-menu-ease), width 170ms var(--ass-menu-ease), height 170ms var(--ass-menu-ease);
-}
-.ass-glass-lens[data-glass-selected]::before { opacity: 1; }
-.app-shell :is(.sidebar, .settings-layout) .ass-glass-lens > button[aria-current="page"] {
-  background: transparent;
-  box-shadow: none;
-}
-.sidebar > nav.ass-glass-lens > button.active::before { content: none; }
 .app-shell .window-controls > button:hover:not(:last-child) {
   background: var(--ass-control-hover);
   box-shadow: var(--ass-control-glint);
@@ -136,28 +102,18 @@
 }
 
 .app-shell button.ass-refresh-button {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: var(--ass-refresh-size, 32px);
-  height: var(--ass-refresh-size, 32px);
+  inline-size: var(--ass-refresh-size, 32px);
+  block-size: var(--ass-refresh-size, 32px);
   padding: 0;
-  border: 1px solid var(--ass-control-line);
   border-radius: 50%;
-  color: var(--ink);
-  background: linear-gradient(155deg, var(--ass-control-sheen), transparent 72%), var(--ass-control-clear);
-  box-shadow: var(--ass-control-glint);
-  transition: transform 220ms cubic-bezier(.23, 1, .32, 1), background-color 140ms ease;
 }
-.app-shell button.ass-refresh-button:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--ass-control-hover); }
-.app-shell button.ass-refresh-button:not(:disabled, [aria-disabled="true"]):active { transform: scale(.93); }
+.app-shell button.ass-refresh-button svg {
+  inline-size: var(--ass-refresh-icon-size, 15px);
+  block-size: var(--ass-refresh-icon-size, 15px);
+}
 .app-shell button.ass-refresh-button[aria-busy="true"] { color: var(--accent); }
-.app-shell button.usage-refresh-button { --ass-refresh-size: 40px; }
-@media (prefers-reduced-motion: reduce) {
-  .app-shell button.ass-refresh-button { transition: none; }
-  .app-shell button.ass-refresh-button:is(:active, :hover) { transform: none; }
-  .app-shell button.ass-refresh-button .spin { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell button.ass-refresh-button[aria-busy="true"] svg { animation: glass-spin .8s linear infinite; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -175,8 +131,4 @@
     box-shadow: none;
   }
   .app-shell :is(.button, .icon-button, .modal-close) { border: 1px solid ButtonText; }
-  .app-shell :is(.sidebar, .settings-layout) .ass-glass-lens > button[aria-current="page"] {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
-  }
 }

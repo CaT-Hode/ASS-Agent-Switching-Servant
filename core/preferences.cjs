@@ -8,6 +8,7 @@ const widgetColumnKeys = ['harness', ...Object.keys(widgetColumns)];
 const defaults = {
   view: "overview",
   theme: "system",
+  glassEffects: "full",
   client: "codex",
   provider: "official",
   officialService: "openai",
@@ -42,6 +43,7 @@ class Preferences {
   validate(input) {
     const next = { ...this.state };
     if (["system", "light", "dark"].includes(input.theme)) next.theme = input.theme;
+    if (["full", "soft", "fast"].includes(input.glassEffects)) next.glassEffects = input.glassEffects;
     if (typeof input.antigravityHook === "boolean") next.antigravityHook = input.antigravityHook;
     if (typeof input.antigravityMcp === "boolean") next.antigravityMcp = input.antigravityMcp;
     if (input.requestMonitor && typeof input.requestMonitor === "object" && !Array.isArray(input.requestMonitor)) {

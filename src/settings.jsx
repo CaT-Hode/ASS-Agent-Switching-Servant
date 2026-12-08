@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Activity, Download, Folder, Info, Monitor, Settings2, Upload } from './icons.jsx';
 import { ThemeControl } from './theme.jsx';
 import { Updates } from './updates.jsx';
@@ -9,7 +9,9 @@ import { ClientSettings } from './settings-client.jsx';
 import { SettingsWidgetPreview } from './settings-widget-preview.jsx';
 import { ActionMenu } from './menus.jsx';
 import { GlassFormSelect } from './glass-form-select.jsx';
-import { observeGlassLens, positionGlassLens } from './glass-lens.mjs';
+import { GlassSegments } from './glass-segments.jsx';
+import { AssButton } from './ass-button.jsx';
+import { GlassLens } from './vendor/liquid-glass/glass-lens';
 import { WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, widgetWidth, widgetWidthSetting } from '../core/request-widget-view.mjs';
 import './settings.css';
 
@@ -17,6 +19,13 @@ const sections = [
   ['general', '常规', Settings2], ['widget', '请求悬浮窗', Activity], ['clients', '客户端', Monitor],
   ['data', '用量与数据', Folder], ['updates', '版本与更新', Info],
 ];
+
+const glassEffectOptions = [['full', '完整'], ['soft', '轻柔'], ['fast', '流畅']];
+const glassEffectDetails = {
+  full: '保留折射、指针反馈、弹簧和通知波纹。',
+  soft: '减弱指针跟随、高光和回弹，保留玻璃折射。',
+  fast: '使用轻量材质，减少实时折射、指针反馈和玻璃动画。',
+};
 
 export function SettingsRow({ label, detail, children }) {
   return <div className="settings-row">
@@ -60,7 +69,7 @@ const glassRanges = [
   return { ...range, min, max, fallback: WIDGET_GLASS_DEFAULTS[range.key] };
 });
 
-function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
+function WidgetSettings({ widget, quotaChoices, theme, glassEffects, act, busy }) {
   const [draft, setDraft] = useState(null);
   const configure = patch => act('widget-settings', () => window.ass.call('request-widget', patch));
   const disabled = !!busy;
@@ -84,8 +93,8 @@ function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
       </div>
       <section className="settings-group" aria-label="悬浮窗外观">
         <div className="settings-group-heading"><h4>外观</h4>
-          <button type="button" className="text-button ass-glass-quiet" disabled={disabled}
-            onClick={() => configure({ rows: 5, width: 340, radius: WIDGET_MAX_RADIUS, ...WIDGET_GLASS_DEFAULTS })}>恢复默认外观</button>
+          <AssButton pull={false} disabled={disabled}
+            onClick={() => configure({ rows: 5, width: 340, radius: WIDGET_MAX_RADIUS, ...WIDGET_GLASS_DEFAULTS })}>恢复默认外观</AssButton>
         </div>
         <div className="settings-card">{renderRanges(widgetRanges)}</div>
       </section>
@@ -130,24 +139,26 @@ function WidgetSettings({ widget, quotaChoices, theme, act, busy }) {
         </div>
       </section>
     </div>
-    <SettingsWidgetPreview widget={draft ? { ...widget, ...draft } : widget} {...{ quotaBars, theme, disabled }}
+    <SettingsWidgetPreview widget={draft ? { ...widget, ...draft } : widget} {...{ quotaBars, theme, disabled, glassEffects }}
       onColumnWidths={columnWidths => configure({ columnWidths })} />
   </div>;
 }
 
 export function Settings({ state, act, busy, section, setSection, remember }) {
   const [exportOpen, setExportOpen] = useState(false);
-  const navigation = useRef(null);
   const preferences = state.preferences;
+  const glassEffects = preferences.glassEffects ?? 'full';
   const current = sections.find(([id]) => id === section) || sections[0];
-  useLayoutEffect(() => observeGlassLens(navigation.current), []);
-  useLayoutEffect(() => { positionGlassLens(navigation.current); }, [current]);
   return <div className="settings-page">
     <header className="settings-heading"><h2>设置</h2></header>
     <div className="settings-layout">
-      <nav ref={navigation} aria-label="设置分类" className="settings-navigation ass-glass-lens">
-        {sections.map(([id, label, Icon]) => <button type="button" key={id} aria-current={id === current[0] ? 'page' : undefined}
-          onClick={() => setSection(id)}><Icon size={17} /><span>{label}</span></button>)}
+      <nav aria-label="设置分类" className="settings-navigation ass-glass-nav">
+        <GlassLens value={current[0]} orientation="vertical" optionSelector="[data-glass-nav-option]" />
+        {sections.map(([id, label, Icon]) => <button type="button" key={id} data-glass-nav-option
+          aria-current={id === current[0] ? 'page' : undefined} onClick={() => setSection(id)}>
+          {id === current[0] && <span data-glass-highlight aria-hidden="true" />}
+          <Icon size={17} aria-hidden="true" /><span>{label}</span>
+        </button>)}
       </nav>
       <section className="settings-section" aria-labelledby="settings-section-heading">
         <h3 id="settings-section-heading">{current[1]}</h3>
@@ -155,11 +166,15 @@ export function Settings({ state, act, busy, section, setSection, remember }) {
           <SettingsRow label="主题" detail="选择浅色、跟随系统或深色。">
             <ThemeControl value={preferences.theme} onChange={theme => remember({ theme })} />
           </SettingsRow>
+          <SettingsRow label="液态玻璃强度" detail={glassEffectDetails[glassEffects]}>
+            <GlassSegments label="液态玻璃强度" value={glassEffects} items={glassEffectOptions}
+              onChange={value => remember({ glassEffects: value })} />
+          </SettingsRow>
           <SwitchRow label="开机启动" detail="登录 Windows 后在后台启动 ASS。"
             checked={state.autoStart} disabled={!!busy} onChange={value => act('auto', () => window.ass.call('autostart', value))} />
         </div>}
         {section === 'widget' && <WidgetSettings widget={state.requestWidget || preferences.requestWidget || {}}
-          quotaChoices={state.widgetQuotaChoices || []} theme={preferences.theme} {...{ act, busy }} />}
+          quotaChoices={state.widgetQuotaChoices || []} theme={preferences.theme} {...{ act, busy, glassEffects }} />}
         {section === 'clients' && <ClientSettings {...{ state, busy, act }} />}
         {section === 'data' && <>
           <div className="settings-card">
@@ -179,8 +194,8 @@ export function Settings({ state, act, busy, section, setSection, remember }) {
                 ]} />
               </SettingsRow>
               <SettingsRow label="ASS 数据目录" detail={<code className="settings-path">{state.dataDir}</code>}>
-                <button type="button" className="button" disabled={!!busy} onClick={() => act('data', () => window.ass.call('open-data'))}>
-                  <Folder size={15} />打开数据目录</button>
+                <AssButton icon={<Folder />} disabled={!!busy} onClick={() => act('data', () => window.ass.call('open-data'))}>
+                  打开数据目录</AssButton>
               </SettingsRow>
             </div>
           </section>

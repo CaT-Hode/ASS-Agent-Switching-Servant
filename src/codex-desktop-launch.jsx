@@ -1,5 +1,6 @@
 import React, { useId, useState } from "react";
-import { Play, Loader2 } from "./icons.jsx";
+import { Play } from "./icons.jsx";
+import { DialogButton } from "./editors.jsx";
 
 export function CodexDesktopLaunch({ desktop, connection, busy, onLaunch }) {
   const tooltipId = useId();
@@ -14,13 +15,12 @@ export function CodexDesktopLaunch({ desktop, connection, busy, onLaunch }) {
     onFocusCapture={() => { setFocused(true); setDismissed(false); }} onBlurCapture={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     }} onKeyDown={(event) => { if (event.key === "Escape") setDismissed(true); }}>
-    <button type="button" className="button primary codex-launch-button"
-      disabled={!!busy || unavailable} aria-busy={opening}
+    <DialogButton primary className="codex-launch-button" busy={opening}
+      disabled={!!busy || unavailable} icon={<Play fill="currentColor" aria-hidden="true" />}
       aria-label={opening ? "正在打开 Codex…" : "通过 ASS 启动 Codex"}
       aria-describedby={tooltipId} onClick={onLaunch}>
-      {opening ? <Loader2 size={16} className="spin" /> : <Play size={15} fill="currentColor" data-motion-icon={undefined} />}
       {opening ? "正在打开…" : "启动 Codex"}
-    </button>
+    </DialogButton>
     <div id={tooltipId} role="tooltip" className="codex-launch-tooltip" hidden={!showTip}>
     <div className="codex-launch-copy">
       <h3>{officialRelay ? "启动与连接修复" : "启动 Codex 桌面端"}</h3>

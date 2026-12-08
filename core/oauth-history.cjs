@@ -26,6 +26,34 @@ function jwt(token) {
     return object(value) ? value : {};
   } catch { return {}; }
 }
+function codexCredentialTimes(entry) {
+  const refresh = typeof entry.lastRefresh === "string" &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(entry.lastRefresh)
+    ? Date.parse(entry.lastRefresh) : NaN;
+  const issued = jwt(entry.grant.access_token).iat;
+  return [
+    Number.isFinite(refresh) && refresh > 0 ? refresh : null,
+    Number.isSafeInteger(issued) && issued > 0 ? issued : null,
+  ];
+}
+
+function preferCodexGrant(previous, next, fileKey, modified, observed) {
+  const before = codexCredentialTimes(previous), after = codexCredentialTimes(next);
+  const orders = before.flatMap((value, index) => value === null || after[index] === null
+    ? [] : [Math.sign(after[index] - value)]);
+  // A copied file can acquire a newer mtime without a newer authorization.
+  // A contradictory timestamp is insufficient to replace either grant.
+  if (orders.length) return orders.includes(1) && !orders.includes(-1);
+  if (before.some((value) => value !== null)) return false;
+
+  // Legacy credentials may have no version markers. Only follow an observed
+  // change on their original path, and keep the same grant until native data
+  // supplies an issuance or refresh time. Restarting never promotes a copy.
+  return fileKey === previous.sourceFile && modified >= previous.sourceModified &&
+    observed?.codexFingerprint === previous.fingerprint &&
+    (next.grantKey === previous.grantKey || after.some((value) => value !== null));
+}
+
 function identity(harness, provider, grant) {
   // Claims identify local records, not proof of validity. Include person AND
   // workspace: two people in one ChatGPT workspace must never overwrite each other.
@@ -158,30 +186,37 @@ class OAuthHistory {
   }
   capture(state) {
     let entries = this.entries.slice(), changed = false;
-    const ids = {};
+    const ids = {}, policy = [], fileKey = key(state.auth.file);
+    const codex = state.source.harness === "codex";
+    let lastFingerprint;
     for (const g of state.grants) {
-      if (!this.allows(state.source.harness, g.row.provider)) continue;
+      const allowed = this.allows(state.source.harness, g.row.provider);
+      policy.push([g.row.provider, allowed]);
+      if (!allowed) continue;
       const previous = entries.find((e) => e.harness === state.source.harness && e.provider === g.row.provider &&
         (g.identity ? e.identity === g.identity : e.grantKey === g.grantKey));
       const id = previous?.id || crypto.randomBytes(12).toString("hex");
       ids[g.row.provider] = id;
       const fingerprint = stamp([g.grant, g.metadata, g.lastRefresh, g.query]);
+      lastFingerprint = fingerprint;
       if (previous?.fingerprint === fingerprint) continue;
       // Another native/isolated directory can contain an older copy of this user.
-      if (previous && state.source.harness !== "antigravity" &&
-          state.modified < previous.sourceModified && previous.sourceFile !== key(state.auth.file)) continue;
+      if (previous && (codex
+        ? !preferCodexGrant(previous, g, fileKey, state.modified, this.observed.get(fileKey))
+        : state.source.harness !== "antigravity" && state.modified < previous.sourceModified &&
+          previous.sourceFile !== fileKey)) continue;
       const entry = { id, harness: state.source.harness, provider: g.row.provider,
         identity: g.identity, grantKey: g.grantKey, grant: g.grant,
         metadata: g.metadata, lastRefresh: g.lastRefresh, profile: g.row.profile, query: g.query,
         ...(previous?.alias ? { alias: previous.alias } : {}),
         fingerprint, firstSeenAt: previous?.firstSeenAt || new Date(this.now()).toISOString(),
-        updatedAt: new Date(this.now()).toISOString(), sourceModified: state.modified, sourceFile: key(state.auth.file) };
+        updatedAt: new Date(this.now()).toISOString(), sourceModified: state.modified, sourceFile: fileKey };
       entries = entries.filter((e) => e.id !== id).concat(entry);
       changed = true;
     }
     if (changed) this.persist(entries);
-    this.observed.set(key(state.auth.file), { fingerprint: state.fingerprint, ids,
-      policy: stamp(state.grants.map((g) => [g.row.provider, this.allows(state.source.harness, g.row.provider)])) });
+    this.observed.set(fileKey, { fingerprint: state.fingerprint, ids, ...(codex ? { codexFingerprint: lastFingerprint } : {}),
+      policy: stamp(policy) });
     return changed;
   }
   scan({ immediate = false } = {}) {

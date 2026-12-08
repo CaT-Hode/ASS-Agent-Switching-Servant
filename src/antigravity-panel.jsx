@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ChevronRight, RefreshCw, Terminal, MessagesSquare } from "./icons.jsx";
+import { ChevronRight, Terminal, MessagesSquare } from "./icons.jsx";
+import { AssRefreshButton } from "./ass-refresh-button.jsx";
 import { usageModelName } from "./usage-view.mjs";
 
 const api = window.ass;
@@ -76,16 +77,14 @@ export function AntigravityPanel({ client, act, busy }) {
               ) : (
                 <small>只读查询 agy models / /model / /effort（0 模型消耗）</small>
               )}
-              <button
-                type="button"
-                className="icon-button"
+              <AssRefreshButton
+                size={30}
+                iconSize={14}
                 aria-label="刷新 Antigravity 原生模型"
                 title="刷新原生模型目录"
-                disabled={loadingCli}
+                busy={loadingCli}
                 onClick={loadCli}
-              >
-                <RefreshCw size={14} />
-              </button>
+              />
             </div>
             {cliError && <p className="error-box">{cliError}</p>}
             {groupedCliModels.length ? (
@@ -128,16 +127,14 @@ export function AntigravityPanel({ client, act, busy }) {
         <div className="agy-disclosure-body">
           <div className="agy-disclosure-toolbar">
             <small>只读读取 App / CLI 的 conversation_summaries.db；CLI 会话支持一键续聊，App 会话可在 CLI 内 /resume → Other 导入。</small>
-            <button
-              type="button"
-              className="icon-button"
+            <AssRefreshButton
+              size={30}
+              iconSize={14}
               aria-label="刷新 Antigravity 会话列表"
               title="刷新会话列表"
-              disabled={loadingConvs}
+              busy={loadingConvs}
               onClick={loadConvs}
-            >
-              <RefreshCw size={14} />
-            </button>
+            />
           </div>
           {convError && <p className="error-box">{convError}</p>}
           {convs?.rows?.length ? (

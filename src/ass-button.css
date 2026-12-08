@@ -1,0 +1,38 @@
+.ass-action-button {
+  --spacing: 4px;
+  --glass-tint: light-dark(#e9f3ed, #17241d);
+  --ass-button-background: var(--ass-control-clear);
+  color: var(--ink);
+  border: 1px solid var(--ass-control-line);
+  background: var(--ass-button-background);
+  box-shadow: var(--ass-control-glint);
+}
+
+.ass-action-button.ass-glass-primary {
+  --ass-button-background: var(--ass-control-hover);
+  color: var(--ass-control-primary);
+}
+
+.ass-action-button:not([data-glass-ready]):hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--ass-control-hover);
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .ass-action-button > canvas { visibility: hidden; }
+  .ass-action-button[data-glass-host][data-glass-ready] {
+    background: var(--ass-button-background) !important;
+    border-color: var(--ass-control-line) !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .ass-action-button {
+    --ass-button-background: ButtonFace;
+    --ass-control-line: ButtonText;
+    color: ButtonText;
+  }
+  .ass-action-button.ass-glass-primary {
+    --ass-button-background: Highlight;
+    color: HighlightText;
+  }
+}

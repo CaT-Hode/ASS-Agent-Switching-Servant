@@ -10,9 +10,11 @@ const fieldOptics = {
   inner: 0.16, reflection: 0.14, caustic: 0.14, rim: 0.52, mirror: 0.13,
   dark: { tint: 0.10 },
 };
+const tintedFieldOptics = { ...fieldOptics, reflection: 0 };
 
-export function GlassTextField({ className = '', inputClassName = '', ...props }) {
-  return <GlassInput size="md" tint={0.10} blur={0} clearable={false} optics={fieldOptics}
+export function GlassTextField({ className = '', inputClassName = '', material = 'clear', ...props }) {
+  return <GlassInput size="md" tint={0.10} blur={0} clearable={false} material={material}
+    optics={material === 'tinted' ? tintedFieldOptics : fieldOptics}
     className={`w-full ass-glass-field ${className}`} inputClassName={`ass-glass-input ${inputClassName}`}
     {...props} />;
 }

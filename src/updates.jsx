@@ -1,5 +1,6 @@
 import React from "react";
 import { AboutBrand } from "./about-brand.jsx";
+import { AssButton } from "./ass-button.jsx";
 import { ActionMenu } from "./menus.jsx";
 import { GlassButton } from "./vendor/liquid-glass/glass-button";
 import "./liquid-glass.css";
@@ -34,10 +35,9 @@ export function UpdateBanner({ updates, onView, act }) {
             : ""}
         </span>
       </div>
-      <button className="text-button ass-glass-quiet" onClick={onView}>
+      <AssButton icon={<ArrowUpRight aria-hidden="true" />} iconPosition="end" onClick={onView}>
         查看更新
-        <ArrowUpRight size={14} />
-      </button>
+      </AssButton>
       <button
         className="icon-button"
         aria-label="稍后提醒此版本"

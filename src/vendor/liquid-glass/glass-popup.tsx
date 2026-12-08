@@ -61,7 +61,7 @@ import { Children, createContext, useEffect, useMemo, useRef, type CSSProperties
 
 import { drawAround, drawDom } from './dom-snapshot'
 import { GLOW, GLOW_SMALL, GOOEY, HANDED_ON, MENU, MORPH, MORPH_GLOW, MORPH_GLOW_SMALL, QUICK, SPRINGS, TEMPO_CSS, clamp, getGlassEngine, lerp, mixRgb, rgbCss, smooth, stepSpring, surfaceColorOf, tempoOf, type GlassEngine, type GlassTempo, type GlassLens, type GlassView, type Rgb, type Spring } from './engine'
-import { GlassStyles, whenSettled, type GlassOptics } from './glass-layer'
+import { GlassStyles, useGlassFastMode, whenSettled, type GlassOptics } from './glass-layer'
 
 const DESIGN_HEIGHT = 120
 /** The control is GlassButton's glass: its tint, no frost, its light and shadow. */
@@ -239,6 +239,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
   let engine: GlassEngine | null = null
   let host: HTMLElement | null = null
   let content: HTMLElement | null = null
+  const backdropRoot = () => host?.closest('dialog[open]') ?? document.body
   let holdEl: HTMLElement | null = null
   let triggerView: GlassView | null = null
   let panelView: GlassView | null = null
@@ -324,6 +325,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
   let recT = 0
   let rewind: number | null = null
   let panelDrawn = false
+  let syncAnchorClip: (() => void) | undefined
   let ready = false
   let dir = 1
   let surface: Rgb = [1, 1, 1]
@@ -412,6 +414,14 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     if (last[name] === value) return
     last[name] = value
     el.style.setProperty(name, value)
+  }
+  // Both canvases are drawn in the same engine frame, but the anchor usually draws first.
+  // Apply the handoff to its already painted pixels as soon as the panel gains or loses ownership.
+  const setPanelDrawn = (drawn: boolean) => {
+    if (panelDrawn === drawn) return
+    panelDrawn = drawn
+    syncAnchorClip?.()
+    if (triggerView) triggerView.dirty = true
   }
   let listEl: HTMLElement | null = null
   const listOf = () => (listEl?.isConnected && content?.contains(listEl) ? listEl : (listEl = content?.querySelector<HTMLElement>(LIST) ?? null))
@@ -926,7 +936,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
             page.ctx.clearRect(0, 0, target.width, target.height)
             page.ctx.setTransform(back.getTransform())
             const found = { pinned: [] as Element[], touched: false, loose: false }
-            drawDom(page.ctx, document.body, {
+            drawDom(page.ctx, backdropRoot(), {
               origin: { left: box.L, top: box.T },
               region,
               skip: (el) => el === host || el === content || el.hasAttribute('data-glass-skip'),
@@ -965,7 +975,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
   const mirrorOf = (box: Box, height: number): NonNullable<GlassLens['reflection']> => ({
     height,
     paint: (around, reach) => {
-      drawAround(around, document.body, { left: box.L, top: box.T, width: box.W, height: box.H }, reach, {
+      drawAround(around, backdropRoot(), { left: box.L, top: box.T, width: box.W, height: box.H }, reach, {
         skip: (el) => el === host || el === content || el.hasAttribute('data-glass-skip'),
         onStale: dirty,
       })
@@ -1001,11 +1011,12 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     if ('glassFill' in host.dataset) {
       // A control painted in its own CSS background (`data-glass-fill`, as a tinted
       // GlassButtonGroup is): the glass takes that colour whole, and the surface follows it.
-      // Read with the glass briefly lifted, as GlassLayer does.
-      const had = 'glassReady' in host.dataset
-      if (had) delete host.dataset.glassReady
-      const fill = engine.resolveColor(getComputedStyle(host).backgroundColor)
-      if (had) host.dataset.glassReady = ''
+      // A static face on ::before stays readable while the canvas is ready.
+      const staticPaint = getComputedStyle(host).getPropertyValue('--glass-static-paint').trim() === '1'
+      const lift = !staticPaint && 'glassReady' in host.dataset
+      if (lift) delete host.dataset.glassReady
+      const fill = engine.resolveColor(getComputedStyle(host, staticPaint ? '::before' : null).backgroundColor)
+      if (lift) host.dataset.glassReady = ''
       if (fill[3] > 0.02) {
         tint = [fill[0], fill[1], fill[2]]
         cover = 1
@@ -1288,13 +1299,12 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
         // each half drawn where they meet (this canvas is scaled with its swollen control, so its
         // edge seldom lies on whole pixels), and the page showed through between them as a dark line.
         const o = SEAM_OVERLAP
-        write(
-          canvas,
-          'clip-path',
-          s.c && panelDrawn && !s.parted
+        const panelClip = s.morph || (s.grow && s.parted) ? 'inset(100%)'
+          : s.c && !s.parted
             ? `inset(${s.seam.top - box.T - o}px ${box.L + box.W - s.seam.right - o}px ${box.T + box.H - s.seam.bottom - o}px ${s.seam.left - box.L - o}px)`
-            : '',
-        )
+            : ''
+        syncAnchorClip = () => write(canvas, 'clip-path', panelDrawn ? panelClip : '')
+        syncAnchorClip()
         return {
           ...lensFor(box, s, page, dirty, s.grow ? s.card : 0),
           // What the control's rim mirrors while it is clear glass: the page around it. (Painted in its own fill it mirrors nothing, and neither does the surface: it is unlit.)
@@ -1451,6 +1461,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       for (const p of pages) clearTimeout(p.timer)
       delete el.dataset.glassReady
       delete el.dataset.glassTone
+      syncAnchorClip = undefined
       triggerView = null
       host = null
     }
@@ -1466,6 +1477,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       el.dataset.glassOff = ''
       return () => {}
     }
+    delete el.dataset.glassOff
     engine = e
     content = el
     holdEl = hold
@@ -1484,7 +1496,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
         if (refresh) readColours()
         const s = shape()
         if (!s?.c || (s.t < 0.004 && !isOpen())) {
-          panelDrawn = false
+          setPanelDrawn(false)
           return null
         }
         const { a, c } = s
@@ -1540,11 +1552,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
         if (s.grow) return { ...lensFor(box, s, page, dirty, s.card), ...single(s, box), reflection: s.parted ? undefined : mirrorOf(box, a.height), lightOf, left: L - c.left - s.edge.left, top: T - c.top - s.edge.top }
         return { ...lensFor(box, s, page, dirty, s.parted ? 1 : s.morph ? s.card : 0), ...alone, lightOf, left: L - c.left - s.edge.left, top: T - c.top - s.edge.top }
       },
-      drawn: () => {
-        if (panelDrawn) return
-        panelDrawn = true
-        if (triggerView) triggerView.dirty = true
-      },
+      drawn: () => setPanelDrawn(true),
       lost: () => {
         el.dataset.glassOff = ''
       },
@@ -1607,7 +1615,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
       panelView = null
       clearTimeout(page.timer)
       panelPage = null
-      panelDrawn = false
+      setPanelDrawn(false)
       content = null
       holdEl = null
       dirty()
@@ -1666,9 +1674,10 @@ const canvasStyle = { position: 'absolute', zIndex: -1, maxWidth: 'none', pointe
 /** The surface's share of the glass: the first child of the popup's content. */
 export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const fast = useGlassFastMode()
   const holdRef = useRef<HTMLSpanElement>(null)
   const shadowRef = useRef<HTMLSpanElement>(null)
-  useEffect(() => morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current), [morph])
+  useEffect(() => morph.setPanel(canvasRef.current, holdRef.current, shadowRef.current), [morph, fast])
   return (
     <>
       <canvas ref={canvasRef} aria-hidden style={canvasStyle} />
@@ -1681,7 +1690,8 @@ export function GlassPopupSurface({ popup: morph }: { popup: GlassPopup }) {
 /** The anchor's share of the glass: the first child of the control that opens the popup. */
 export function GlassPopupAnchor({ popup }: { popup: GlassPopup }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  useEffect(() => popup.setTrigger(canvasRef.current), [popup])
+  const fast = useGlassFastMode()
+  useEffect(() => popup.setTrigger(canvasRef.current), [popup, fast])
   return (
     <>
       <GlassStyles />

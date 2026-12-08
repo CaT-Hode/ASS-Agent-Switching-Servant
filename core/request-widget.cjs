@@ -20,7 +20,9 @@ class RequestWidget {
     });
     this.onLock = () => this.glass?.stop();
     this.onUnlock = () => { if (this.window?.isVisible()) this.startGlass(); };
+    this.onThemeUpdate = () => this.layout();
     this.powerMonitor.on('lock-screen', this.onLock);this.powerMonitor.on('unlock-screen', this.onUnlock);
+    this.nativeTheme.on('updated', this.onThemeUpdate);
   }
   public() { return { ...this.preferences.state.requestWidget, error: this.error || '' }; }
   configure(input) {
@@ -118,7 +120,7 @@ class RequestWidget {
         const directory = this.app.isPackaged ? path.join(process.resourcesPath, 'desktop-glass') : path.join(this.root, 'native/bin/desktop-glass');
         this.glass ||= require(path.join(directory, 'RequestGlass.node'));
       }
-      this.glass.options({ ...this.glassOptions(), reducedMotion: this.nativeTheme.prefersReducedMotion ? 1 : 0 });
+      this.glass.options(this.glassOptions());
       if (this.nativeGlass) this.glass.start(onError);
       else this.glass.start(this.window.getNativeWindowHandle());
       this.error = '';
@@ -130,7 +132,8 @@ class RequestWidget {
     const showUsage = settings.showUsage === true;
     const quotaCount = settings.quotaBars?.length ?? 0;
     const insets = this.model.widgetContentInsets(settings.radius);
-    return { radius: settings.radius, bezelWidth: settings.bezelWidth, distortion: settings.distortion,
+    const appearance = this.model.widgetGlassAppearance(settings.distortion, this.preferences.state.glassEffects);
+    return { radius: settings.radius, bezelWidth: settings.bezelWidth, distortion: appearance.distortion,
       inset: this.model.WIDGET_FRAME_INSET, width: this.model.widgetWidth(settings.width),
       height: this.model.widgetHeight(count, settings.rows, settings.width, showHeatmap, showUsage, quotaCount, settings.radius),
       rows: Math.min(settings.rows, count),
@@ -138,7 +141,7 @@ class RequestWidget {
       summaryHeight: showUsage ? this.model.WIDGET_USAGE_HEIGHT + (showHeatmap ? this.model.WIDGET_SECTION_GAP : 0) : 0,
       quotaHeight: this.model.widgetQuotaHeight(quotaCount),
       contentInset: insets.horizontal, sectionGap: showHeatmap || showUsage ? this.model.WIDGET_SECTION_GAP : 0,
-      heatBottom: insets.bottom };
+      heatBottom: insets.bottom, reducedMotion: this.nativeTheme.prefersReducedMotion || !appearance.interactive ? 1 : 0 };
   }
   layout() {
     if (!this.window) return;
@@ -203,6 +206,11 @@ class RequestWidget {
     this.lastThemePresented = -1;this.lastThemeReadback = -1;this.lastThemeSent = '';
     this.rows = new this.model.WidgetRequests();
   }
-  dispose() { this.close();this.powerMonitor.removeListener('lock-screen', this.onLock);this.powerMonitor.removeListener('unlock-screen', this.onUnlock); }
+  dispose() {
+    this.close();
+    this.powerMonitor.removeListener('lock-screen', this.onLock);
+    this.powerMonitor.removeListener('unlock-screen', this.onUnlock);
+    this.nativeTheme.removeListener('updated', this.onThemeUpdate);
+  }
 }
 module.exports = { RequestWidget };

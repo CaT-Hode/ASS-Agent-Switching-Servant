@@ -39,6 +39,7 @@
 // MIT — https://github.com/bilalgursen/liquid-glass
 
 import { isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { glassEffectsStrength, glassIsFast, subscribeGlassEffects } from './glass-effects'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import {
@@ -501,6 +502,18 @@ export function GlassStyles() {
   )
 }
 
+export function useGlassFastMode() {
+  return useSyncExternalStore(subscribeGlassEffects, glassIsFast, () => false)
+}
+
+const inactiveGlassHost = { hostProps: { 'data-glass-host': undefined }, layer: null }
+const activeGlassHost = { 'data-glass-host': '' }
+
+/** Mount the canvas and identify its host together, leaving the native control in place. */
+export function glassHost(enabled: boolean, layer: ReactNode) {
+  return enabled ? { hostProps: activeGlassHost, layer } : inactiveGlassHost
+}
+
 export function GlassLayer({
   material = 'clear',
   droplet = 'none',
@@ -520,6 +533,7 @@ export function GlassLayer({
   optics,
 }: GlassLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const fast = useGlassFastMode()
   // The droplet mode changes without rebuilding the glass, so the change itself animates.
   const dropletRef = useRef(droplet)
   dropletRef.current = droplet
@@ -552,10 +566,11 @@ export function GlassLayer({
   }, [pulse])
 
   useEffect(() => {
+    if (disabled) return
     const canvas = canvasRef.current
     const host = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
-    const engine = disabled ? null : getGlassEngine()
+    const engine = getGlassEngine()
     if (!canvas || !host || !ctx || !engine) return
 
     const clear = material === 'clear'
@@ -715,10 +730,12 @@ export function GlassLayer({
         // A pulse swells the glass as a press does, on top of the hover.
         // (A pointer that holds the glass to pull it keeps it pressed outside it too.)
         const down = pressed || (swell && view.held === true) || greeting
-        const target = down ? Math.min(PRESS_SCALE, maxScale()) : hov ? Math.min(HOVER_SCALE, maxScale()) : 1
-        const a = stepSpring(press, down ? 1 : 0, SPRINGS.press, dt)
-        const b = stepSpring(growX, hov, SPRINGS.hoverX, dt)
-        const c = stepSpring(growY, hov, SPRINGS.hoverY, dt)
+        const strength = glassEffectsStrength()
+        const target = down ? Math.min(1 + (PRESS_SCALE - 1) * strength, maxScale())
+          : hov ? Math.min(1 + (HOVER_SCALE - 1) * strength, maxScale()) : 1
+        const a = stepSpring(press, down ? strength : 0, SPRINGS.press, dt)
+        const b = stepSpring(growX, hov * strength, SPRINGS.hoverX, dt)
+        const c = stepSpring(growY, hov * strength, SPRINGS.hoverY, dt)
         const d = stepSpring(scale, target, SPRINGS.press, dt)
         const apart = dropletRef.current === 'apart' && view.visible && !pressed
         const row = buds.length > 0
@@ -734,7 +751,8 @@ export function GlassLayer({
         // The content follows the glass while the pulse lasts, and lets go as it settles.
         bend = clamp(bend + ((greeting ? 1 : 0) - bend) * Math.min(1, dt * (greeting ? PULSE_BEND.in : PULSE_BEND.out)))
         if (!greeting && bend < 0.004) bend = 0
-        bendFrom = clamp(bendFrom + (hov - bendFrom) * Math.min(1, dt * (hov > bendFrom ? PULSE_BEND.even : PULSE_BEND.back)))
+        const restingBend = hov * strength
+        bendFrom = clamp(bendFrom + (restingBend - bendFrom) * Math.min(1, dt * (restingBend > bendFrom ? PULSE_BEND.even : PULSE_BEND.back)))
         const by = bend * PULSE_BEND.amount * 2 * HOVER_GROW
         setBend(bend ? `${(1 + (by * (growX.x - bendFrom) * h) / Math.max(w, 1)).toFixed(4)} ${(1 + by * (growY.x - bendFrom)).toFixed(4)}` : '')
         // The engine writes the host's scale: this, times the stretch of a pull.
@@ -797,11 +815,13 @@ export function GlassLayer({
             sampled = true
           } else {
             // Read the host's own fill and border with the glass briefly lifted.
-            const had = 'glassReady' in host.dataset
+            // A separate CSS face keeps its paint even while handing off to WebGL.
+            const separateFace = getComputedStyle(host).getPropertyValue('--glass-static-paint').trim() === '1'
+            const had = !separateFace && 'glassReady' in host.dataset
             const transition = host.style.transition
-            host.style.transition = 'none'
+            if (!separateFace) host.style.transition = 'none'
             if (had) delete host.dataset.glassReady
-            const st = getComputedStyle(host)
+            const st = getComputedStyle(host, separateFace ? '::before' : null)
             const fill = engine.resolveColor(st.backgroundColor)
             const bw = st.borderTopStyle === 'solid' ? parseFloat(st.borderTopWidth) || 0 : 0
             const bc = engine.resolveColor(st.borderTopColor)
@@ -810,7 +830,7 @@ export function GlassLayer({
               host.dataset.glassReady = ''
               void getComputedStyle(host).backgroundColor
             }
-            host.style.transition = transition
+            if (!separateFace) host.style.transition = transition
             const next = mixRgb(surface, [fill[0], fill[1], fill[2]], fill[3])
             const nextBorder: Rgb | null = bw > 0 && bc[3] > 0.02 ? mixRgb(next, [bc[0], bc[1], bc[2]], bc[3]) : null
             unpaintable = cannot || (fill[3] < 0.02 && !nextBorder)
@@ -1295,16 +1315,16 @@ export function GlassLayer({
       nodRef.current = null
       unlit()
     }
-  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, pull])
+  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, fast, swell, pull])
 
   return (
     <>
       <GlassStyles />
-      <canvas
+      {!fast && <canvas
         ref={canvasRef}
         aria-hidden
         style={{ position: 'absolute', zIndex: -1, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 }}
-      />
+      />}
     </>
   )
 }

@@ -28,6 +28,7 @@ UINT_PTR retryTimer=0;
 constexpr UINT msgSyncGeometry=WM_APP+17;
 constexpr UINT msgRebind=WM_APP+18;
 constexpr int cursorSettleMs=16,wgcSettleMs=45,dxgiIdleIntervalMs=16,wgcIdleIntervalMs=60;
+constexpr float hoverReachDip=104.f,hoverStretchDip=4.f;
 // Accommodate the full settings range, including all rows and both quota bars,
 // with room for spring overshoot. A slider step must not recreate capture.
 constexpr float maxWidgetWidthDip=588.f,maxWidgetHeightDip=436.f;
@@ -42,7 +43,7 @@ float rowHeight=27,contentInset=10,sectionGap=4,heatBottom=10,summaryHeight=0,qu
 int requestRows=0;
 int capacityW=0,capacityH=0,anchorBottom=0;
 int lastX=0,lastY=0,lastW=0,lastH=0,lastPad=0;
-bool dragging=false,moving=false,reduced=false;
+bool dragging=false,moving=false,reduced=false,motionOverridden=false;
 POINT grip{},targetOrigin{};
 ULONGLONG lastStepTick=0;
 uint64_t creates=0,moves=0;
@@ -87,6 +88,14 @@ void ElasticSpring(float& value,float& speed,float target,float dt,float stiffne
     speed=e*(speed*c-(damping*speed+stiffness*offset)*s/omega);
 }
 
+struct HoverSpring {
+    float value=0,speed=0;
+    bool Step(float target,float dt){
+        ElasticSpring(value,speed,target,dt,324.f,12.6f,12.85457f);
+        return speed!=0||value!=target;
+    }
+};
+
 void SignalWorker(){if(wakeEvent)SetEvent(wakeEvent);}
 
 void StopWorker(){
@@ -117,6 +126,8 @@ void WorkerLoop(DG_Handle handle,HWND host,HWND wake,HMONITOR initialMonitor){
     int syncedX=INT_MIN,syncedY=INT_MIN,syncedW=0,syncedH=0,syncedPad=0;
     POINT prevCursor{INT_MIN,INT_MIN};
     ULONGLONG lastCursorMoveTick=0;
+    HoverSpring hoverLight,hoverX,hoverY;
+    POINT lightCursor{};
     bool useVSync=false;
     int sleepMs=cursorSettleMs;
 
@@ -143,7 +154,7 @@ void WorkerLoop(DG_Handle handle,HWND host,HWND wake,HMONITOR initialMonitor){
 
         float dpi=GetDpiForWindow(host)/96.f;
         if(dpi<=0)dpi=1.f;
-        POINT cursor{};GetCursorPos(&cursor);
+        POINT cursor{};const bool hasCursor=GetCursorPos(&cursor)!=FALSE;
         ULONGLONG now=GetTickCount64();
         if(cursor.x!=prevCursor.x||cursor.y!=prevCursor.y){
             prevCursor=cursor;
@@ -213,15 +224,23 @@ void WorkerLoop(DG_Handle handle,HWND host,HWND wake,HMONITOR initialMonitor){
             p.dpi_scale=dpi;p.corner_radius_dip=radius;
             p.bezel_dip=bezelWidth;p.thickness_dip=72;p.refraction_strength=distortion/100.f;p.tint=.08f;p.highlight_strength=.68f;
             p.pressure=reduced?0.f:std::clamp(jellyPressure,-1.f,1.f);
-            p.shape_y_px=reduced?0.f:std::clamp(jellyStretchY,-5.f*dpi,5.f*dpi);
-
-            float reachPx=220.f*dpi;
-            cursorNear=cursor.x>=x-reachPx&&cursor.x<=x+w+reachPx&&cursor.y>=y-reachPx&&cursor.y<=y+h+reachPx;
-            if(cursorNear){
-                p.pointer_screen_x_px=float(cursor.x);p.pointer_screen_y_px=float(cursor.y);p.pointer_presence=1.f;
-            }else{
-                p.pointer_screen_x_px=float(x+w/2);p.pointer_screen_y_px=float(y+h/2);p.pointer_presence=0.f;
-            }
+            const float halfWidth=w*.5f,halfHeight=h*.5f;
+            const float cursorX=cursor.x-x-halfWidth,cursorY=cursor.y-y-halfHeight;
+            const float distance=std::hypot(std::max(0.f,std::abs(cursorX)-halfWidth),std::max(0.f,std::abs(cursorY)-halfHeight));
+            const float approach=hasCursor&&!reduced?std::max(0.f,1.f-distance/(hoverReachDip*dpi)):0.f;
+            const float proximity=approach*approach*(3.f-2.f*approach);
+            const float stretch=localDragging?0.f:proximity*hoverStretchDip;
+            cursorNear=approach>0.f;
+            if(cursorNear)lightCursor=cursor;
+            jelling|=hoverLight.Step(proximity,dt);
+            jelling|=hoverX.Step(std::clamp(cursorX/halfWidth,-1.f,1.f)*stretch,dt);
+            jelling|=hoverY.Step(std::clamp(cursorY/halfHeight,-1.f,1.f)*stretch,dt);
+            // Deform the glass only. The native viewport, grip and content bounds stay fixed.
+            p.shape_x_px=std::clamp(hoverX.value,-hoverStretchDip,hoverStretchDip)*dpi;
+            p.shape_y_px=std::clamp(jellyStretchY+hoverY.value*dpi,-5.f*dpi,5.f*dpi);
+            p.pointer_presence=std::clamp(hoverLight.value,0.f,1.f);
+            p.pointer_screen_x_px=p.pointer_presence>0.f?float(lightCursor.x):x+halfWidth;
+            p.pointer_screen_y_px=p.pointer_presence>0.f?float(lightCursor.y):y+halfHeight;
             p.probe_count=3;p.probe_interval=10;
             for(unsigned i=0;i<3;++i)p.probes[i]={w*(.2f+.3f*i),h*.5f};
 
@@ -452,6 +471,7 @@ void ApplyOptions(const RG_OptionsData& options){
         float prevHeight=targetHeight,prevWidth=targetWidth;
         float prevRadius=radius,prevBezel=bezelWidth,prevDistortion=distortion;
         int prevRows=requestRows;
+        const bool prevReduced=reduced;
         radius=float(std::clamp(number(options.radius,radius),8.,48.));
         bezelWidth=float(std::clamp(number(options.bezel_width,bezelWidth),6.,64.));
         distortion=float(std::clamp(number(options.distortion,distortion),0.,100.));
@@ -467,7 +487,10 @@ void ApplyOptions(const RG_OptionsData& options){
         contentInset=float(std::clamp(number(options.content_inset,contentInset),4.,24.));
         sectionGap=float(std::clamp(number(options.section_gap,sectionGap),0.,12.));
         heatBottom=float(std::clamp(number(options.heat_bottom,heatBottom),4.,24.));
-        reduced=number(options.reduced_motion,reduced?1:0)!=0;
+        if(std::isfinite(options.reduced_motion)){
+            reduced=options.reduced_motion!=0;
+            motionOverridden=true;
+        }
         float deltaH=targetHeight-prevHeight;
         if(owner&&prevHeight>0&&std::abs(deltaH)>=1.f){
             if(!reduced){
@@ -476,7 +499,7 @@ void ApplyOptions(const RG_OptionsData& options){
             }
             wake=true;
         }else if(owner&&(requestRows!=prevRows||(prevWidth>0&&std::abs(targetWidth-prevWidth)>=1.f)||
-            radius!=prevRadius||bezelWidth!=prevBezel||distortion!=prevDistortion)){
+            radius!=prevRadius||bezelWidth!=prevBezel||distortion!=prevDistortion||reduced!=prevReduced)){
             wake=true;
         }
     }
@@ -494,7 +517,8 @@ RG_StartResult Attach(HWND window){
     if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){Stop();return RG_WAKE_CLASS_FAILED;}
     wakeWindow=CreateWindowExW(0,wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
     if(!wakeWindow){Stop();return RG_WAKE_WINDOW_FAILED;}
-    BOOL animations=TRUE;if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0))reduced=!animations;
+    BOOL animations=TRUE;
+    if(!motionOverridden&&SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0))reduced=!animations;
     RECT client{};GetClientRect(owner,&client);float dpi=GetDpiForWindow(owner)/96.f;if(dpi<=0)dpi=1.f;
     POINT origin{};ClientToScreen(owner,&origin);
     {

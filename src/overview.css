@@ -32,23 +32,29 @@
   align-items: center;
   gap: 16px;
 }
-.usage-overview button:not(.glass-segments > [role="radio"]):active {
+.usage-overview button:not([data-glass-host], .glass-segments > [role="radio"]):active {
   transform: scale(0.97);
 }
-.usage-refresh-button[aria-disabled="true"] {
-  cursor: default;
+.overview-manage-accounts,
+.overview-quota-pin-button {
+  height: 24px;
+  gap: 3px;
+  font-size: 11px;
 }
-.usage-refresh-button[aria-disabled="true"]:active {
-  transform: none;
+.overview-manage-accounts {
+  padding-inline: 9px;
 }
 .usage-refresh-glyph {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent);
 }
-.usage-refresh-glyph.is-reading::after {
+.usage-refresh-glyph::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -58,21 +64,11 @@
   animation: usage-refresh-sweep 1.3s linear infinite;
   pointer-events: none;
 }
-.usage-refresh-glyph.is-large {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--panel);
-  color: var(--accent);
-}
 @keyframes usage-refresh-sweep {
   to { transform: rotate(1turn); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .usage-overview .usage-refresh-button:active {
-    transform: none;
-  }
-  .usage-refresh-glyph.is-reading::after {
+  .usage-refresh-glyph::after {
     animation: none;
   }
 }
@@ -611,19 +607,16 @@
   gap: 4px 8px;
   margin-top: 6px;
 }
-.overview-quota-pin {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  border-radius: 4px;
-  padding: 4px 0;
-  background: transparent;
+.overview-quota-pin-button {
+  padding-inline: 4px;
   color: var(--muted);
-  font-size: 11px;
 }
-.overview-quota-pin:hover,
-.overview-quota-pin[aria-pressed="true"] {
+.overview-quota-pin-button svg {
+  width: 12px;
+  height: 12px;
+}
+.overview-quota-pin-button:hover,
+.overview-quota-pin-button[aria-pressed="true"] {
   color: var(--accent);
 }
 .overview-quota-low {
@@ -712,7 +705,6 @@
   margin: 5px 0 0;
   padding-inline-start: 14px;
 }
-.overview-quota-pin:focus-visible,
 .overview-quota-history :is(summary, select):focus-visible,
 .overview-reset-credits summary:focus-visible {
   outline: 2px solid var(--accent);

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { ChevronRight, KeyRound, Layers3, Monitor, Network, Terminal } from "./icons.jsx";
 import { GlassSearchField } from "./glass-text-field.jsx";
 import { providerBrand } from "./provider-brand.mjs";
@@ -35,9 +35,13 @@ function AntigravityAddons({ state, act, busy }) {
 export function ClientInjection({ client, state, act, busy, onManage }) {
   const [search, setSearch] = useState("");
   const [modelFilter, setModelFilter] = useState("all");
+  const [disclosures, setDisclosures] = useState({ filtered: false, providers: new Map() });
+  const modelsId = useId();
   const injection = client.injection || { models: [], excludedProviders: [] };
   const groups = Map.groupBy(injection.models, (m) => m.providerId);
   const query = search.trim().toLowerCase();
+  const filtered = !!query || modelFilter !== "all";
+  const openProviders = disclosures.filtered === filtered ? disclosures.providers : null;
   const matches = m => (modelFilter === "all" || (modelFilter === "included" ? m.included : m.issue)) &&
     (!query || [m.providerName, m.model, m.name].some(value => value?.toLowerCase().includes(query)));
   const visibleGroups = [...groups].map(([id, all]) => [id, all, all.filter(matches)]).filter(([, , models]) => models.length);
@@ -119,7 +123,7 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         value={selectedDefault} disabled={!!busy || state.connections.busy}
         options={[
           { value: '', label: '自动选择' },
-          ...(officialModels.length ? [{ label: 'OpenAI 官方订阅', items: officialModels.map(m => ({ value: m.ref, label: m.name || m.model })) }] : []),
+          ...(officialModels.length ? [{ label: 'Codex 订阅', items: officialModels.map(m => ({ value: m.ref, label: m.name || m.model })) }] : []),
           ...(defaultModels.length ? [{ label: '已注入模型', items: defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` })) }] : []),
         ]}
         onValueChange={value => act('client-injection-default', () => api.call('client-injection', client.id, {
@@ -176,47 +180,67 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         const checked = !excluded.has(id) && compatible.length > 0;
         const toInclude = models.filter(m => !m.issue && !m.included);
         const toExclude = models.filter(m => m.included);
-        const filtered = !!query || modelFilter !== "all";
         const disabled = !!busy || state.connections.busy;
+        const providerName = models[0].providerName;
+        const open = openProviders?.get(id) ?? filtered;
+        const listId = modelsId + "-" + encodeURIComponent(id);
         const wslChecked = !wslExcluded.has(id);
         const wslHint = !wsl?.enabled ? '请先在客户端设置中打开 WSL 自动同步。' :
           '开启后，此供应商在 Windows 已接入的模型会同步到 WSL；关闭只撤回 WSL 中的接入。新开的 WSL 会话会读取配置。';
-        return <section className="client-provider" key={id} aria-label={models[0].providerName + " 接入供应商"}>
-          <details open={query || modelFilter !== "all" ? true : undefined}>
-            <summary><span className="client-provider-logo" aria-hidden="true">{brand ? <img src={"./providers/" + brand + ".svg"} alt="" /> : <Layers3 size={21} data-motion-icon={undefined} />}</span>
-              <strong>{models[0].providerName}</strong>
+        return <section className="client-provider" key={id} aria-label={providerName + " 接入供应商"}>
+          <div className="client-provider-header">
+            <button type="button" className="client-provider-toggle" aria-expanded={open} aria-controls={listId}
+              onClick={() => setDisclosures({ filtered, providers: new Map(openProviders).set(id, !open) })}>
+              <span className="client-provider-logo" aria-hidden="true">
+                {brand ? <img src={"./providers/" + brand + ".svg"} alt="" /> : <Layers3 size={19} />}
+              </span>
+              <span className="client-provider-title">
+                <strong>{providerName}</strong>
+                <small>{all.filter(m => m.included).length} / {compatible.length} 已纳入</small>
+              </span>
+              <ChevronRight className="provider-disclosure" size={16} aria-hidden="true" />
+            </button>
+            <div className="client-provider-actions">
               {wsl?.binary && <span className="wsl-provider-toggle" title={wslHint}>
                 <span aria-hidden="true">WSL</span>
-                <button type="button" role="switch" className="provider-injection-switch" aria-label={models[0].providerName + ' WSL 同步'}
+                <button type="button" role="switch" className="provider-injection-switch" aria-label={providerName + ' WSL 同步'}
                   aria-description={wslHint} aria-checked={wslChecked}
                   disabled={!!busy || state.connections.busy || state.wslSync.busy || !wsl.enabled}
-                  onClick={e => {
-                    e.preventDefault();
-                    act('wsl-configure', () => api.call('wsl-configure', client.id, { providerId: id, enabled: !wslChecked }));
-                  }}><i /></button>
+                  onClick={() => act('wsl-configure', () => api.call('wsl-configure', client.id, { providerId: id, enabled: !wslChecked }))}>
+                  <i aria-hidden="true" />
+                </button>
               </span>}
-              <small>{all.filter(m => m.included).length} / {compatible.length} 已纳入</small><ChevronRight className="provider-disclosure" size={16} /></summary>
-            {checked && <div className="injection-model-bulk">
-              <ActionMenu label={`${models[0].providerName} 批量操作`} compact disabled={disabled} items={[
-                { label: filtered ? "纳入筛选结果" : "纳入全部模型", disabled: !toInclude.length,
-                  action: () => setIncluded(toInclude, true) },
-                { label: filtered ? "排除筛选结果" : "排除全部模型", disabled: !toExclude.length,
-                  action: () => setIncluded(toExclude, false) },
-              ]} />
-            </div>}
-            <div className="client-provider-models">{models.map((m) => <div key={m.ref} className={m.issue ? "unavailable" : ""}>
+              {checked && open && <ActionMenu label={`${providerName} 批量操作`} compact fillFromCss disabled={disabled} items={[
+                  { label: filtered ? "纳入筛选结果" : "纳入全部模型", disabled: !toInclude.length,
+                    action: () => setIncluded(toInclude, true) },
+                  { label: filtered ? "排除筛选结果" : "排除全部模型", disabled: !toExclude.length,
+                    action: () => setIncluded(toExclude, false) },
+              ]} />}
+              <button type="button" role="switch" className="provider-injection-switch" aria-label={providerName + " 供应商接入"}
+                aria-checked={checked} disabled={disabled || !compatible.length} title={!compatible.length ? "没有已启用的兼容模型或缺少凭据" : checked ? "排除此供应商" : "纳入此供应商"}
+                onClick={() => {
+                  const next = new Set(excluded);
+                  checked ? next.add(id) : next.delete(id);
+                  act("client-injection", () => api.call("client-injection", client.id, { excludedProviders: [...next] }));
+                }}><i aria-hidden="true" /></button>
+            </div>
+          </div>
+          <div id={listId} className="client-provider-models" hidden={!open}>{models.map((m) => <div key={m.ref} className={m.issue ? "unavailable" : ""}>
               <label className="injection-model-choice">
                 <input type="checkbox" aria-label={`纳入 ${m.providerName} / ${m.name || m.model}`}
                   checked={m.included} disabled={disabled || !checked || !!m.issue}
                   title={m.issue || (!checked ? "请先开启此供应商接入" : undefined)}
                   onChange={event => setIncluded([m], event.target.checked)} />
-                <span title={m.model}>{m.name || m.model}{m.name && m.name !== m.model && <small>{m.model}</small>}
-                  <small>{m.issue || m.adapter || protocols[m.protocol] || m.protocol}</small></span>
+                <span className="injection-model-identity" title={m.model}>
+                  <strong>{m.name || m.model}</strong>
+                  {m.name && m.name !== m.model && <small className="injection-model-id">{m.model}</small>}
+                  <small className="injection-model-status">{m.issue || m.adapter || protocols[m.protocol] || m.protocol}</small>
+                </span>
               </label>
               <div className="client-model-controls">
               <div className="model-protocol">
                 <span>接口协议</span>
-                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} 接口协议`}
+                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} 接口协议`} fillFromCss
                   value={m.protocolOverride || 'auto'} disabled={!!busy || state.connections.busy || m.nativeMessages}
                   title={m.nativeMessages ? '已检测支持 Messages，Claude Code 直接使用原生协议' : undefined}
                   options={[
@@ -229,7 +253,7 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
               </div>
               {client.id === 'codex' && m.protocol === 'openai-responses' && <div className="codex-tool-mode">
                 <span>Codex 工具兼容</span>
-                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} Codex 工具兼容`}
+                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} Codex 工具兼容`} fillFromCss
                   value={m.codexToolMode || 'auto'} disabled={!!busy || state.connections.busy}
                   title="自动识别：按服务判断；兼容模式：转换自定义工具和命名空间；原生格式：直接传递工具格式"
                   options={[{ value: 'auto', label: '自动识别' }, { value: 'compatible', label: '兼容模式' }, { value: 'native', label: '原生格式' }]}
@@ -238,13 +262,7 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
                   }))} />
               </div>}
               </div>
-            </div>)}</div>
-          </details>
-          <button type="button" role="switch" className="provider-injection-switch" aria-label={models[0].providerName + " 供应商接入"}
-            aria-checked={checked} disabled={disabled || !compatible.length} title={!compatible.length ? "没有已启用的兼容模型或缺少凭据" : checked ? "排除此供应商" : "纳入此供应商"}
-            onClick={() => { const next = new Set(excluded); checked ? next.add(id) : next.delete(id);
-              act("client-injection", () => api.call("client-injection", client.id, { excludedProviders: [...next] }));
-            }}><i /></button>
+          </div>)}</div>
         </section>;
       })}</div> : <div className="injection-empty"><Layers3 size={20} />
         <span>{groups.size ? "没有符合筛选条件的模型" : "暂无可接入的供应商"}</span></div>}

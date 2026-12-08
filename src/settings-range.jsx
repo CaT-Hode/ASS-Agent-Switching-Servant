@@ -1,4 +1,5 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import { GlassTextField } from './glass-text-field.jsx';
 import { createSettingsRangeMotion } from './settings-switch-motion.mjs';
 import { rangeLens, rangeOptics } from './settings-switch-optics.mjs';
 import './settings-range.css';
@@ -160,20 +161,20 @@ export function SettingsRange({ label, value, min, max, step = 1, unit, disabled
         onKeyUp={event => { if (interaction.current?.key === event.key) endGesture(); }}
         onBlur={() => { if (interaction.current?.key) endGesture(); }} />
     </div>
-    <label className="settings-range-units">
-      <input className="settings-range-number" type="number" aria-label={label + '数值'}
-        {...{ min, max, step, disabled }} value={text ?? displayed}
-        onChange={event => {
-          const input = event.currentTarget;
-          setText(input.value);
-          if (input.validity.valid) stage(input.valueAsNumber);
+    <div className="settings-range-units">
+      <GlassTextField className="settings-range-number" size="sm" type="number" aria-label={label + '数值'}
+        end={unit && <span aria-hidden="true">{unit}</span>}
+        {...{ min, max, step, disabled }} value={text ?? String(displayed)}
+        onValueChange={(next, { event }) => {
+          const input = event?.target;
+          setText(next);
+          if (input instanceof HTMLInputElement && input.validity.valid) stage(input.valueAsNumber);
         }}
         onKeyDown={event => {
           if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
           else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
         }}
         onBlur={event => finishNumber(event.currentTarget)} />
-      {unit && <span aria-hidden="true">{unit}</span>}
-    </label>
+    </div>
   </div>;
 }

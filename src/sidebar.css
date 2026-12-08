@@ -59,58 +59,43 @@
   white-space: nowrap;
 }
 
-.sidebar > nav > button {
+.ass-glass-nav {
   position: relative;
   isolation: isolate;
 }
-.sidebar > nav > button::before {
-  content: "";
+.ass-glass-nav [data-glass-nav-option] {
+  position: relative;
+  isolation: isolate;
+}
+.ass-glass-nav [data-glass-highlight] {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: light-dark(#fff, #242424);
-  box-shadow:
-    0 1px 2px light-dark(#3234330a, #0000000a),
-    0 2px 8px light-dark(#32343305, #00000005);
-  opacity: 0;
+  background-color: var(--ass-control-clear);
+  box-shadow: var(--ass-control-glint);
   z-index: -1;
   pointer-events: none;
 }
-.sidebar > nav > button.active {
+.ass-glass-nav[data-glass-moving]:not([data-glass-settling]) [data-glass-highlight] {
+  opacity: 0;
+}
+.sidebar > .ass-glass-nav > button.active,
+.sidebar > .ass-glass-nav[data-glass-moving] > button:hover {
   background: transparent;
   box-shadow: none;
 }
-.sidebar > nav > button.active::before {
-  opacity: 1;
+.sidebar > .ass-glass-nav[data-glass-traveling] > button.active {
+  color: light-dark(#606060, #b4b4b4);
 }
-.client-entry {
-  position: relative;
-}
-.client-entry::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 20px;
-  width: 3px;
-  height: 20px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-  opacity: 0;
-  pointer-events: none;
-}
-.client-entry.active::before {
-  opacity: 1;
-}
-.app-shell[data-input="pointer"] :is(.sidebar button, .client-list button) {
+.app-shell[data-input="pointer"] :is(.sidebar button, .client-list button):not([data-glass-nav-option]) {
   transition: transform 120ms var(--ease-out);
 }
 .app-shell[data-input="pointer"]
-  :is(.sidebar > nav > button, .client-entry)::before {
-  transition: opacity 140ms var(--ease-out);
-}
-.app-shell[data-input="pointer"]
-  :is(.sidebar button, .client-list button):active:not(:disabled) {
+  :is(.sidebar button, .client-list button):active:not(:disabled, [data-glass-nav-option]) {
   transform: scale(0.98);
+}
+.app-shell[data-input="pointer"] .ass-glass-nav [data-glass-nav-option]:active {
+  transform: none;
 }
 /* Shared icon geometry/hover/press feedback is defined in motion.css. */
 .app-shell[data-input="keyboard"]
@@ -120,9 +105,7 @@
     .client-entry,
     .sidebar button > svg,
     .client-list button > svg
-  ),
-.app-shell[data-input="keyboard"]
-  :is(.sidebar > nav > button, .client-entry)::before {
+  ) {
   transition: none;
   transform: none;
 }
@@ -137,11 +120,14 @@
     transform: none !important;
     transition: opacity 80ms linear !important;
   }
-  .app-shell :is(.sidebar button, .client-list button):active:not(:disabled) {
+  .app-shell :is(.sidebar button, .client-list button):active:not(:disabled, [data-glass-nav-option]) {
     opacity: 0.78;
   }
-  .app-shell[data-input="pointer"]
-    :is(.sidebar > nav > button, .client-entry)::before {
-    transition: opacity 80ms linear !important;
-  }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .ass-glass-nav > canvas { display: none; }
+  .ass-glass-nav [data-glass-highlight] { opacity: 1 !important; }
+}
+@media (forced-colors: active) {
+  .ass-glass-nav [data-glass-highlight] { border: 1px solid Highlight; }
 }

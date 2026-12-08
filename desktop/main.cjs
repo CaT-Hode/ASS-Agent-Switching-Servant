@@ -60,6 +60,7 @@ const { ConversationLibrary } = require("../core/conversations.cjs");
 const { ProjectConversations } = require("../core/project-conversations.cjs");
 const { switchClientAccount } = require("../core/client-account-switch.cjs");
 const { NativeLogin } = require("../core/native-login.cjs");
+const { CodexAccountLogin } = require("../core/codex-account-login.cjs");
 const { OpenRouterAuth } = require("../core/openrouter-auth.cjs");
 const { UpdateChecker } = require("../core/updates.cjs");
 const { InjectionFiles } = require("../core/injection-files.cjs");
@@ -159,6 +160,7 @@ let window,
   conversations,
   projectConversations,
   nativeLogin,
+  codexAccountLogin,
   accountInfo,
   diagnosticHistory,
   openRouterAuth,
@@ -1364,6 +1366,7 @@ else {
         } });
       projectConversations.start();
       nativeLogin = new NativeLogin({ harnesses, history: oauthHistory, processes });
+      codexAccountLogin = new CodexAccountLogin({ harnesses, history: oauthHistory, openUrl: (url) => shell.openExternal(url) });
       agyLive = new AgyLiveMonitor({
         onRecord: log,
         onActivity: () => { requestActivityPublisher.push(); requestWidget?.notifyActivity(); },
@@ -1596,6 +1599,8 @@ else {
       register("account-add", (id, label, oauthProvider) =>
         harnesses.add(id, label, oauthProvider),
       );
+      register("codex-login-start", (label) => codexAccountLogin.start(label));
+      register("codex-login-cancel", () => codexAccountLogin.cancel());
       register("client-refresh", refreshClientState);
       register('wsl-detect', () => wslSync.detect());
       register('wsl-configure', (id, input) => wslSync.configure(id, input));
@@ -2221,6 +2226,7 @@ else {
     for (const controller of diagnosticControllers.values()) controller.abort();
     for (const controller of probeControllers.values()) controller.abort();
     openRouterAuth?.cancel();
+    void codexAccountLogin?.cancel();
     agyLive?.stop();
     if (!testMode && store?.dataDir) {
       clearAgyHookRuntime(store.dataDir);

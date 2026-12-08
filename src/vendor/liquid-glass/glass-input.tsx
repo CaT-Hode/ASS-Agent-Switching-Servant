@@ -44,7 +44,7 @@ import { FieldError } from '@ui-sdk/react/field'
 import { Input, InputGroup, createInputController } from '@ui-sdk/react/input'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
 
-import { GlassLayer, type GlassMaterial, type GlassOptics } from './glass-layer'
+import { GlassLayer, glassHost, type GlassMaterial, type GlassOptics } from './glass-layer'
 
 export type GlassInputSize = 'sm' | 'md' | 'lg'
 
@@ -59,6 +59,8 @@ export type GlassInputProps = {
   clearable?: boolean
   /** The clear button's accessible name. Write it in the page's language. Default `'Clear'`. */
   clearLabel?: string
+  /** Delay the WebGL layer in a dense form, while keeping the native field and fallback paint. */
+  renderGlass?: boolean
   /** Shake from side to side when the value fails its check (a submit, or a Field's `invalid`); inside a Field the whole Field shakes, its label and message too. Default `true`. */
   shake?: boolean
   /** Glass look. Default `clear`: frosts and bends what is behind. `tinted` takes the field's own `bg-*` class. */
@@ -175,6 +177,7 @@ export function GlassInput({
   end,
   clearable = true,
   clearLabel = 'Clear',
+  renderGlass = true,
   shake = true,
   material = 'clear',
   tint = 0.74,
@@ -246,15 +249,17 @@ export function GlassInput({
 
   // Your width, or 18rem.
   const width = /(^|\s)!?(w-|max-w-full)/.test(className) ? '' : 'w-72 max-w-full'
+  const { hostProps, layer } = glassHost(renderGlass,
+    <GlassLayer material={material} tint={tint} blur={blur} swell={false} droplet={clearable ? (out ? 'apart' : 'merged') : 'none'} optics={glass} />)
   return (
     <InputGroup
       ref={host}
-      data-glass-host=""
+      {...hostProps}
       style={{ height: s.h, paddingLeft: s.pad, paddingRight: s.pad }}
       className={`group/glass relative inline-flex shrink-0 cursor-text items-center gap-2 rounded-full has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-40 ${s.text} ${s.icon} ${width} ${fallback[material]} ${className}`}
     >
       {/* The glass layer must be the host's first child. Still under the pointer, as a field is. */}
-      <GlassLayer material={material} tint={tint} blur={blur} swell={false} droplet={clearable ? (out ? 'apart' : 'merged') : 'none'} optics={glass} />
+      {layer}
       {start && <span className="flex shrink-0 items-center whitespace-nowrap opacity-60 select-none">{start}</span>}
       <Input
         controller={field}

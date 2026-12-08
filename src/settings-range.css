@@ -61,11 +61,12 @@
 .settings-range:has(.settings-range-input:focus-visible) .settings-range-track { outline: 2px solid var(--accent); outline-offset: -3px; }
 .settings-range:has(.settings-range-input:disabled) { opacity: .55; }
 .settings-range-control .settings-range-input:disabled { cursor: default; }
-.settings-range-units { position: relative; display: flex; align-items: center; }
-.settings-range-control input.settings-range-number { width: 86px; padding: 7px 9px; min-height: 34px; text-align: right; font-variant-numeric: tabular-nums; }
-.settings-range-units:has(> span) > input.settings-range-number { padding-inline-end: 32px; }
-.settings-range-number::-webkit-inner-spin-button, .settings-range-number::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.settings-range-units > span { pointer-events: none; position: absolute; inset-inline-end: 8px; color: var(--muted); font-size: 11px; }
+.settings-range-units { display: flex; align-items: center; }
+.settings-range-control .settings-range-number { inline-size: 96px; }
+.settings-range-number input { text-align: end; font-variant-numeric: tabular-nums; }
+.settings-range-number input::-webkit-inner-spin-button,
+.settings-range-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.settings-range-number > span { color: var(--muted); font-size: 11px; }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .settings-range-refraction { display: none; }

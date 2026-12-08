@@ -8,6 +8,7 @@ import {
   Plus,
   Check,
 } from "./icons.jsx";
+import { AssButton } from "./ass-button.jsx";
 import { GlassSearchField } from "./glass-text-field.jsx";
 import "./model-inspection.css";
 import { exactTime } from "./relative-time.mjs";
@@ -151,8 +152,9 @@ export function ModelCapabilities({ provider, model, state, act, busy }) {
       <section className="capability-section">
         <div className="section-heading">
           <h3>接口声明</h3>
-          <button
-            className="button"
+          <AssButton
+            icon={<RefreshCw aria-hidden="true" />}
+            busy={busy === "metadata-" + provider.id}
             disabled={!!busy}
             onClick={() =>
               act("metadata-" + provider.id, () =>
@@ -160,9 +162,8 @@ export function ModelCapabilities({ provider, model, state, act, busy }) {
               )
             }
           >
-            <RefreshCw size={14} />
             读取元数据
-          </button>
+          </AssButton>
         </div>
         <p className="hint">
           {directory?.error ||
@@ -315,18 +316,14 @@ export function ProviderModelCatalog({ provider, state, act, busy }) {
             自动读取当前供应商目录，选择需要的模型加入配置。
           </p>
         </div>
-        <button
-          className="button"
-          disabled={loading || !available}
+        <AssButton
+          icon={<RefreshCw aria-hidden="true" />}
+          busy={loading}
+          disabled={!available}
           onClick={refresh}
         >
-          {loading ? (
-            <Loader2 size={14} className="spin" />
-          ) : (
-            <RefreshCw size={14} />
-          )}
           {loading ? "正在读取…" : "刷新模型列表"}
-        </button>
+        </AssButton>
       </div>
       {!available ? (
         <p className="catalog-empty">

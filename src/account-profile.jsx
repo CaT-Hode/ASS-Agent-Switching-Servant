@@ -1,5 +1,6 @@
 import React from "react";
-import { RefreshCw, ExternalLink } from "./icons.jsx";
+import { ExternalLink } from "./icons.jsx";
+import { AssRefreshButton } from "./ass-refresh-button.jsx";
 import { accountPlan } from './account-plan.mjs';
 import { UsageMeter } from './usage-meter.jsx';
 import { groupQuotaWindows, quotaAmounts, quotaAmountText } from './usage-view.mjs';
@@ -23,8 +24,8 @@ function valueOf(field) {
     return new Date(field.value).toLocaleString("zh-CN", { hour12: false });
   return field.value + (field.unit ? " " + field.unit : "");
 }
-export function AccountPlan({ account }) {
-  const plan = accountPlan(account);
+export function AccountPlan({ account, clientId }) {
+  const plan = accountPlan(account, clientId);
   return plan ? <span className="account-plan" title="订阅档位">{plan}</span> : null;
 }
 function Facts({ fields }) {
@@ -55,7 +56,7 @@ export function AccountProfile({ account, client, state, act, busy, hideIdentity
   const get = (id) => p.fields.find((f) => f.id === id)?.value;
   const email = get("email"),
     name = get("name") || get("keyLabel"),
-    plan = accountPlan(account);
+    plan = accountPlan(account, client.id);
   const priority = (f) =>
     f.id === "remaining" || f.id.startsWith("balance-")
       ? 0
@@ -158,24 +159,19 @@ export function AccountProfile({ account, client, state, act, busy, hideIdentity
           </button>
         )}
         {(p.canRefresh || quota.canRefresh) && (
-          <button
-            className="icon-button"
+          <AssRefreshButton
+            size={25}
+            iconSize={13}
             title="刷新账户资料（不发送模型请求）"
             aria-label={account.label + " 刷新账户资料"}
             disabled={!!busy || p.refreshing || quota.refreshing}
+            busy={busy === "account-info-" + account.id || p.refreshing || quota.refreshing}
             onClick={() =>
               act("account-info-" + account.id, () =>
                 api.call("account-info", client.id, account.id),
               )
             }
-          >
-            <RefreshCw
-              size={13}
-              className={
-                busy === "account-info-" + account.id ? "spin" : undefined
-              }
-            />
-          </button>
+          />
         )}
       </div>
       {p.error && (

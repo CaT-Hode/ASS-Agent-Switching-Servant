@@ -186,12 +186,12 @@ export function ModelEditor({
               />
             </div>
             <Field label="最大输出 tokens（默认 128K）">
-              <input
+              <GlassTextField
                 type="number"
                 min="1024"
                 max={draft.contextWindow}
-                value={draft.maxOutputTokens}
-                onChange={(e) => set("maxOutputTokens", Number(e.target.value))}
+                value={String(draft.maxOutputTokens)}
+                onValueChange={(value) => set("maxOutputTokens", Number(value))}
               />
             </Field>
           </div>
@@ -211,18 +211,20 @@ export function ModelEditor({
               </button>
             </div>
             <div className="context-input">
-              <input
+              <GlassTextField
+                className="max-w-[220px]"
                 aria-label="上下文 tokens"
                 type="number"
                 min="4096"
                 max="10000000"
-                value={draft.contextWindow}
-                onChange={(e) => {
+                value={String(draft.contextWindow)}
+                onValueChange={(value) => {
+                  const contextWindow = Number(value);
                   pending.current++;
                   setDraft((d) => ({
                     ...d,
-                    contextWindow: Number(e.target.value),
-                    maxOutputTokens: Math.min(d.maxOutputTokens, Number(e.target.value) || d.maxOutputTokens),
+                    contextWindow,
+                    maxOutputTokens: Math.min(d.maxOutputTokens, contextWindow || d.maxOutputTokens),
                     contextSource: "手动配置",
                   }));
                 }}

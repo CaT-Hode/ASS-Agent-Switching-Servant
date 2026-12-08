@@ -4,6 +4,9 @@ import { Modal } from './editors.jsx';
 import { WslSyncControl } from './wsl-sync.jsx';
 import { ActionMenu } from './menus.jsx';
 import { GlassFormSelect } from './glass-form-select.jsx';
+import { AssButton } from './ass-button.jsx';
+import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './vendor/liquid-glass/glass-button-group';
+import { GlassPopover, GlassPopoverContent, GlassPopoverTitle, GlassPopoverTrigger } from './vendor/liquid-glass/glass-popover';
 
 export function ClientSettings({ state, act, busy }) {
   const [selected, select] = useState(state.preferences.client);
@@ -15,8 +18,8 @@ export function ClientSettings({ state, act, busy }) {
       <div className="settings-row">
         <div className="settings-row-copy"><strong>默认工作目录</strong>
           <p><code className="settings-path">{state.harnesses.workspace || 'ASS 独立工作目录'}</code></p></div>
-        <button type="button" className="button" disabled={!!busy} onClick={() => act('client-workspace', () => window.ass.call('client-workspace'))}>
-          <Folder size={15} />选择工作目录</button>
+        <AssButton icon={<Folder />} disabled={!!busy} onClick={() => act('client-workspace', () => window.ass.call('client-workspace'))}>
+          选择工作目录</AssButton>
       </div>
     </div>
     <section className="settings-group" aria-label="客户端安装与同步">
@@ -55,7 +58,15 @@ function ClientLocations({ client, state, act, busy }) {
     </div>
     {(notice || client.launcher?.ready) && <div className="settings-client-detail">
       {notice && <p role="status">{notice}</p>}
-      {client.launcher?.ready && <details className="launcher-command"><summary>查看启动入口</summary><code>{client.launcher.command}</code></details>}
+      {client.launcher?.ready && <div className="launcher-command">
+        <GlassPopover tempo="quick">
+          <GlassPopoverTrigger>查看启动入口</GlassPopoverTrigger>
+          <GlassPopoverContent align="start" over="edge" className="ass-launcher-popover">
+            <GlassPopoverTitle>启动命令</GlassPopoverTitle>
+            <code>{client.launcher.command}</code>
+          </GlassPopoverContent>
+        </GlassPopover>
+      </div>}
     </div>}
     {client.id === 'kimi' && <div className="settings-row">
       <div className="settings-row-copy"><strong>Kimi 配置版本</strong></div>
@@ -68,12 +79,12 @@ function ClientLocations({ client, state, act, busy }) {
       <div className="settings-row-copy"><strong>凭据检测位置</strong>
         {client.credentialHome && <p><code className="settings-path">{client.credentialHome}</code></p>}
       </div>
-      <div className="actions">
-        {client.credentialHome && <button type="button" className="text-button" disabled={!!busy}
-          onClick={() => call('client-credentials', 'client-credentials', true)}>恢复默认</button>}
-        <button type="button" className="button" disabled={!!busy}
-          onClick={() => call('client-credentials', 'client-credentials')}>指定凭据目录</button>
-      </div>
+      {client.credentialHome ? <GlassButtonGroup aria-label="凭据目录操作" className="ass-glass-actions" size="sm" material="clear" tint={0.14} disabled={!!busy}>
+        <GlassButtonGroupItem onClick={() => call('client-credentials', 'client-credentials', true)}>恢复默认</GlassButtonGroupItem>
+        <GlassButtonGroupSeparator />
+        <GlassButtonGroupItem onClick={() => call('client-credentials', 'client-credentials')}>指定凭据目录</GlassButtonGroupItem>
+      </GlassButtonGroup> : <AssButton disabled={!!busy}
+        onClick={() => call('client-credentials', 'client-credentials')}>指定凭据目录</AssButton>}
     </div>
     {client.credentialSources?.length > 0 && <div className="settings-client-detail credential-sources">{client.credentialSources.map(row =>
       <div key={row.file}><code>{row.file}</code><span>{row.message}</span></div>)}</div>}

@@ -7,6 +7,7 @@ precision highp float;
 uniform sampler2D backdrop;
 uniform vec2 stageSize, imageSize;
 uniform vec4 lens, rows, quotas;
+uniform vec3 pointerLight;
 uniform float unit, radius, bezelWidth, distortion, lightMode;
 
 vec3 scene(vec2 p) {
@@ -72,9 +73,13 @@ void main() {
   vec2 cube = v * v * v;
   vec2 normal = length(cube) > .0001 ? normalize(cube) * sign(q)
     : (d.x > d.y ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y)));
+  vec2 ray = pointerLight.xy - p;
+  float reach = 1.0 - smoothstep(10.0 * unit, 160.0 * unit, length(ray));
+  float facing = .55 + .45 * max(0.0, dot(normal, ray / sqrt(dot(ray, ray) + 25.0 * unit * unit)));
+  float glow = pointerLight.z * reach * (.55 + .45 * reach) * facing;
   float depth = inside / unit;
   float shift = depth < bezelWidth && distortion > 0.0 ? unit * refractDistance(depth) : 0.0;
-  vec3 color = scene(p - shift * normal);
+  vec3 color = scene(p - shift * (1.0 + .15 * glow) * normal);
 
   // Request and quota backing sample the undeformed backdrop independently.
   float requestFrost = materialMask(rows, p, 23.0, 2.0, clamp(radius - 16.0, 0.0, 10.0));
@@ -88,7 +93,7 @@ void main() {
   float sky = dot(normal, normalize(vec2(-.65, -.82)));
   float light = .23 + .65 * pow(max(0.0, sky * .55 + .45), 1.55) + .22 * max(0.0, -sky);
   color = mix(color, color * .53, lightMode * .30 * bell(depth, .7, 1.3));
-  color += rim * light * mix(vec3(.61, .66, .83), vec3(.99), lightMode);
+  color += rim * (light + .60 * glow) * mix(vec3(.61, .66, .83), vec3(.99), lightMode);
   gl_FragColor = vec4(mix(scene(p), color, clamp(inside + .5, 0.0, 1.0)), 1.0);
 }
 `;
@@ -123,12 +128,12 @@ export function createWidgetPreviewOptics(canvas, image) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  const uniforms = Object.fromEntries(['stageSize', 'imageSize', 'lens', 'rows', 'quotas', 'unit', 'radius', 'bezelWidth', 'distortion', 'lightMode']
+  const uniforms = Object.fromEntries(['stageSize', 'imageSize', 'lens', 'rows', 'quotas', 'pointerLight', 'unit', 'radius', 'bezelWidth', 'distortion', 'lightMode']
     .map(name => [name, gl.getUniformLocation(program, name)]));
   gl.uniform2f(uniforms.imageSize, image.naturalWidth, image.naturalHeight);
 
   return {
-    draw(panel, { radius, bezelWidth, distortion, scale, theme }) {
+    draw(panel, { radius, bezelWidth, distortion, scale, theme }, light) {
       const stage = canvas.getBoundingClientRect(), lens = panel.getBoundingClientRect();
       if (!stage.width || !stage.height) return;
       const dpi = devicePixelRatio || 1;
@@ -147,6 +152,7 @@ export function createWidgetPreviewOptics(canvas, image) {
       gl.uniform4f(uniforms.rows, (rows.x - stage.x) * dpi, (rows.bottom - stage.y) * dpi, rows.width * dpi, requests.childElementCount);
       if (lastQuota) gl.uniform4f(uniforms.quotas, (lastQuota.x - stage.x) * dpi, (lastQuota.bottom - stage.y) * dpi, lastQuota.width * dpi, quotaBars.length);
       else gl.uniform4f(uniforms.quotas, 0, 0, 0, 0);
+      gl.uniform3f(uniforms.pointerLight, (light.x - stage.x) * dpi, (light.y - stage.y) * dpi, light.strength);
       gl.uniform1f(uniforms.unit, scale * dpi);
       gl.uniform1f(uniforms.radius, radius);
       gl.uniform1f(uniforms.bezelWidth, bezelWidth);

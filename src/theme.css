@@ -94,7 +94,6 @@ html { scrollbar-color: light-dark(#b2b2b2, #626262) var(--surface); }
 .app-shell[data-window-chrome="true"] > main { padding-top: calc(var(--window-chrome-height) + 8px); }
 .page-heading-accessible { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 main { padding-top: 18px; }
-.app-shell[data-window-chrome="true"] .client-list { top: calc(var(--window-chrome-height) + 16px); max-height: calc(100vh - var(--window-chrome-height) - 32px); }
 .app-shell[data-window-chrome="true"] .modal { max-height: calc(100vh - var(--window-chrome-height) - 48px); }
 html { scrollbar-gutter: stable; }
 html:has(dialog[open]) {

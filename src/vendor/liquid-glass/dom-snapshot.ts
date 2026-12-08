@@ -158,6 +158,14 @@ function drawFitted(ctx: CanvasRenderingContext2D, source: Drawable, sw: number,
   if (clips) ctx.restore()
 }
 
+export function drawImageElement(ctx: CanvasRenderingContext2D, element: HTMLImageElement, box: Box, radius: number, style: CSSStyleDeclaration, onStale?: () => void) {
+  const src = element.currentSrc || element.src
+  if (!src) return
+  // Use the existing image if its pixels are readable, otherwise use a CORS copy.
+  const image = element.complete && element.naturalWidth && isClean(element, src) ? element : imageCopy(src)
+  if (isLoaded(image, onStale) && isClean(image, src)) drawFitted(ctx, image, image.naturalWidth, image.naturalHeight, box, radius, style)
+}
+
 const svgCache = new WeakMap<Element, { key: string; image: HTMLImageElement }>()
 /** Set when this browser treats an SVG image as unreadable: icons are then left out. */
 let svgTaints = false
@@ -794,11 +802,7 @@ export function drawDom(ctx: CanvasRenderingContext2D, root: Element, options: D
       return
     }
     if (element instanceof HTMLImageElement) {
-      const src = element.currentSrc || element.src
-      if (!src) return
-      // The element itself when the canvas stays readable, otherwise our own CORS copy.
-      const image = element.complete && element.naturalWidth && isClean(element, src) ? element : imageCopy(src)
-      if (isLoaded(image, onStale) && isClean(image, src)) drawFitted(ctx, image, image.naturalWidth, image.naturalHeight, box, radius, style)
+      drawImageElement(ctx, element, box, radius, style, onStale)
       return
     }
     if (element instanceof HTMLVideoElement) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownLeft, ArrowUpRight, CheckCircle2, ChevronRight, X, Zap, Play, Square } from './icons.jsx';
 import { GlassSearchField } from './glass-text-field.jsx';
+import { GlassCheckbox } from './glass-checkbox.jsx';
 import { usageModelName } from './usage-view.mjs';
 import { isNativeObservation, shortVisibleSample } from '../core/request-stats.mjs';
 import { Presence } from './surface-motion.jsx';
@@ -217,7 +218,8 @@ export function RequestMonitor({ state, onPreferences }) {
           onValueChange={client => { if (client) patch({ client }); }} />
         <GlassSelect label="筛选请求状态" className="ass-inline-glass-select monitor-filter-select" tempo="quick"
           value={options.status} options={STATUS_OPTIONS} onValueChange={status => { if (status) patch({ status }); }} />
-        <label className="monitor-diagnostics"><input type="checkbox" checked={options.diagnostics} onChange={event => patch({ diagnostics: event.target.checked })} />含连接测试</label></div>
+        <GlassCheckbox className="monitor-diagnostics" label="含连接测试" checked={options.diagnostics}
+          onChange={diagnostics => patch({ diagnostics })} /></div>
       {!(group === 'requests' ? rows.length : total.calls) ? <div className="monitor-empty"><Activity size={28} /><h3>{allRows.length || history.archive.length ? '没有符合条件的请求' : '等待第一个模型请求'}</h3><p>{allRows.length || history.archive.length ? '调整时间范围或筛选条件查看记录。' : '请求开始后，会在这里实时显示状态、耗时和吞吐。'}</p></div> :
         <div className="monitor-table-scroll">{group === 'requests' ? <table className="monitor-table"><thead><tr>
           {['时间', '模型 / 协议', '供应商 / 客户端', '输入 / 输出', '缓存读取', '可见 TPS', '首输出', '总耗时', '状态'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>
@@ -256,7 +258,7 @@ export function RequestMonitor({ state, onPreferences }) {
         </GlassButtonGroup>
       </footer>}
     </section>
-    <Presence show={!!selectedRow}>{selectedRow && <RequestDetail row={selectedRow} onClose={() => setSelected(null)} />}</Presence>
+    <Presence>{selectedRow && <RequestDetail row={selectedRow} onClose={() => setSelected(null)} />}</Presence>
     <details className="monitor-method"><summary>指标口径与模型归并</summary><p>进行中请求置顶，每秒刷新。网关耗时从 ASS 收到请求开始，原生 Hook 时长从收到 Hook 开始。路由成功率统计 ASS 路由的已完成请求，原生观测只计入请求数和已记录的用量。</p>
       <p>主要 TPS 为可见文本与工具参数的接收速率。上游明确报告推理 token 数时，从总输出中减去推理量；否则仅按可见内容估算（ASCII 约 4 字符/token，其他字符约 1 字符/token）。估算不写入计费用量。思考、推理摘要及隐藏推理均不计入可见输出。</p>
       <p>已完成请求使用首个至末个可见输出的接收时长，不计首次可见输出前的等待或最后输出后的用量尾包延迟。不同时间收到输出但间隔不足一秒时，明细标为「短样本」，不纳入汇总。单包、非流式或缺少独立计时的数据不测速。汇总以符合条件的成功请求的可见 token 总数除以其接收时长之和。进行中仍需采样一秒，并发卡片为活跃请求接收速率之和。</p>

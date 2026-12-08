@@ -1,0 +1,29 @@
+.ass-notification-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+:root[data-glass-effects="soft"] .ass-notification {
+  --glass-toast-from: 0.92 !important;
+  --glass-toast-leave-scale: 1.01 !important;
+}
+
+:root[data-glass-effects="fast"] .ass-notification {
+  scale: none !important;
+  transition-property: opacity !important;
+  transition-delay: 0s !important;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .ass-notification[data-glass-host] {
+    background: var(--panel) !important;
+    color: var(--ink);
+    outline: 1px solid currentColor;
+    backdrop-filter: none !important;
+  }
+
+  .ass-notification[data-glass-host] > canvas {
+    visibility: hidden;
+  }
+}

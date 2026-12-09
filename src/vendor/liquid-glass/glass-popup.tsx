@@ -1043,6 +1043,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     engine = getGlassEngine()
     if (!canvas || !el || !ctx || !engine) return () => {}
     const e = engine
+    ready = false
     host = el
     el.dataset.glassAnchor = ''
     if (tempo) el.dataset.glassTempo = tempo

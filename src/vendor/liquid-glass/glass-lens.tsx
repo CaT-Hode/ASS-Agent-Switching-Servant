@@ -30,7 +30,7 @@
 //   data-glass-traveling  — paint the selected label as unselected, so it reads under clear glass
 // Without WebGL2 or with reduced motion the highlight simply jumps. MIT.
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { drawAround, drawImageElement } from './dom-snapshot'
 import { GlassStyles, useGlassFastMode } from './glass-layer'
@@ -182,7 +182,7 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
   const syncRef = useRef<((slide: boolean) => void) | null>(null)
   const fast = useGlassFastMode()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
     const root = canvas?.parentElement
     const ctx = canvas?.getContext('2d')
@@ -207,6 +207,7 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
     /** The selected highlight, faded out while the glass is apart from it. */
     let fade: Animation | null = null
     let handoff: Animation | null = null
+    let firstFrame: Animation | null = null
     let color: Rgb = [0, 0, 0]
     let surface: Rgb = [1, 1, 1]
     let selectedColor = 'white'
@@ -280,6 +281,8 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
     }
     const stop = () => {
       active = false
+      firstFrame?.cancel()
+      firstFrame = null
       // Clear the last glass frame before lifting its opacity animation.
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       cancelHandoff()
@@ -458,6 +461,8 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
         if (!active || 'glassMoving' in root.dataset) return
         root.dataset.glassMoving = ''
         root.dataset.glassTraveling = ''
+        firstFrame?.cancel()
+        firstFrame = null
       },
       lost: () => {
         clearTimeout(holdTimer)
@@ -469,8 +474,7 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
       },
     }
 
-    const measure = (): Box | null => {
-      const hl = root.querySelector<HTMLElement>('[data-glass-highlight]')
+    const measure = (hl: HTMLElement | null): Box | null => {
       const el = hl?.parentElement
       if (!hl || !el) return null
       const a = root.getBoundingClientRect()
@@ -492,10 +496,16 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
       const h = b.height
       return { x: b.left - a.left + w / 2, y: b.top - a.top + h / 2, w, h, r: r >= Math.min(w, h) / 2 - 0.5 ? null : r }
     }
+    const isVisibleNow = () => {
+      const rect = root.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 &&
+        rect.left < window.innerWidth && rect.top < window.innerHeight && root.checkVisibility?.() !== false
+    }
     const sync = (slide: boolean) => {
       const keepColor = selectedColor
       const old = target
-      const next = measure()
+      const highlight = root.querySelector<HTMLElement>('[data-glass-highlight]')
+      const next = measure(highlight)
       const same =
         !!next &&
         !!old &&
@@ -513,7 +523,7 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
         fade?.cancel()
         fade = null
       }
-      if (!slide || byKey || !next || !old || !view.visible || reduced.matches) {
+      if (!slide || byKey || !next || !old || !(view.visible || (view.visible = isVisibleNow())) || reduced.matches) {
         target = next
         if (active && !pressed) stop()
         return
@@ -521,6 +531,14 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
       selectedColor = keepColor
       start()
       target = next
+      if (highlight && !('glassMoving' in root.dataset)) {
+        // Selection has changed in the DOM. Keep the flat pill over its old option until
+        // the first optical frame takes over, even when the initial draw needs more time.
+        firstFrame?.cancel()
+        firstFrame = highlight.animate({
+          transform: `translate(${mx.x - next.x}px, ${my.x - next.y}px) scale(${mw.x / next.w}, ${mh.x / next.h})`,
+        }, { duration: 1, fill: 'both' })
+      }
       engine.wake()
     }
     syncRef.current = sync
@@ -601,9 +619,12 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
     }
     const onDown = (e: PointerEvent) => {
       byKey = false
-      if (e.button !== 0 || finger !== -1 || reduced.matches || !target || !view.visible) return
+      if (e.button !== 0 || finger !== -1 || reduced.matches) return
       const option = e.target instanceof Element ? e.target.closest(optionSelector) : null
       if (!option || !root.contains(option) || option.matches(':disabled, [aria-disabled="true"], [data-disabled]')) return
+      if (!view.visible) view.visible = isVisibleNow()
+      if (!target) sync(false)
+      if (!target || !view.visible) return
       cancelHandoff()
       clearTimeout(holdTimer)
       clearTimeout(graceTimer)
@@ -654,6 +675,7 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
       clearTimeout(holdTimer)
       clearTimeout(graceTimer)
       fade?.cancel()
+      firstFrame?.cancel()
       cancelHandoff()
       root.style.touchAction = touchAction
       syncRef.current = null
@@ -662,8 +684,12 @@ export function GlassLens({ value, disabled = false, orientation = 'horizontal',
     }
   }, [disabled, fast, optionSelector, orientation])
 
-  useEffect(() => {
-    syncRef.current?.(true)
+  useLayoutEffect(() => {
+    // Rust navigation moves its highlight in the parent's layout effect. Read all
+    // committed highlight positions before paint, after that effect has run as well.
+    let current = true
+    queueMicrotask(() => { if (current) syncRef.current?.(true) })
+    return () => { current = false }
   }, [value])
 
   return (

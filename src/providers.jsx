@@ -36,6 +36,7 @@ import { accountPlan } from "./account-plan.mjs";
 import { providerBrand } from "./provider-brand.mjs";
 import { orderProviders } from "./provider-order.mjs";
 import { useProviderDrag } from "./provider-drag.jsx";
+import { providerGlassKey, providerGlassPrefix, providerGlassProps, providerPopupProps, useProviderGlass } from "./provider-glass.jsx";
 const api = window.ass;
 const protocols = {
   "openai-responses": "Responses",
@@ -66,7 +67,7 @@ function capabilityText(state, p, m) {
     parts.push("视觉" + (d.vision ? "声明支持" : "声明不支持"));
   return parts.join(" · ") || "工具 / 视觉未检测";
 }
-function ProviderActions({ p, act, busy, onSelect, onEdit, onRemove }) {
+function ProviderActions({ p, act, busy, onSelect, onEdit, onRemove, glass }) {
   const items = [
     onSelect && { label: p.nativeAccountId ? "查看账户" : "查看模型", icon: Layers, action: onSelect },
   ];
@@ -84,7 +85,7 @@ function ProviderActions({ p, act, busy, onSelect, onEdit, onRemove }) {
       { label: "移除供应商", icon: Trash2, danger: true, action: () => onRemove(p) },
     );
   }
-  return <ActionMenu label={p.name + " 更多操作"} disabled={!!busy} items={items} />;
+  return <ActionMenu label={p.name + " 更多操作"} disabled={!!busy} items={items} {...glass} />;
 }
 const supplierDisplayName = (p) => p.id === "official" ? "Codex" : p.name;
 
@@ -99,6 +100,7 @@ function SourceCard({
   buttonRef,
   draftCount,
   dragProps,
+  glass,
 }) {
   const [failedBrand, setFailedBrand] = useState(null);
   const brand = providerBrand(p, state.officialProviderIds[p.id]);
@@ -112,6 +114,9 @@ function SourceCard({
     quota.profile?.remote && quota.profile.source?.replace(" · 上次查询", "") || quota.client?.name,
     "OAuth", accountPlan(quota.account),
   ].filter(Boolean).join(" · ") : "";
+  const control = suffix => providerGlassProps(providerGlassKey(p.id, suffix), glass.active, glass.retiring);
+  const popup = suffix => ({ ...control(suffix), ...providerPopupProps(providerGlassKey(p.id, suffix), glass.setPopup), fillFromCss: true });
+  const modelsButton = control("models");
   return (
     <article
       className={codexSubscription ? "supplier-card codex-subscription-card" : "supplier-card"}
@@ -161,7 +166,7 @@ function SourceCard({
                   : "API")}
           </span>
         </div>
-        {accountInHeader && <SupplierQuotaRefresh name={p.name} quota={quota} />}
+        {accountInHeader && <SupplierQuotaRefresh name={p.name} quota={quota} {...control("refresh")} />}
         <button
           type="button"
           className="model-icon provider-drag-handle"
@@ -172,11 +177,11 @@ function SourceCard({
           <GripVertical size={17} />
         </button>
         {codexSubscription ? (
-          <AssButton ref={buttonRef} className="codex-model-open" icon={<Layers />}
+          <AssButton {...modelsButton} ref={buttonRef} className={modelsButton.className + " codex-model-open"} icon={<Layers />}
             aria-label="查看 Codex 的模型" title="查看模型" onClick={onSelect}>
             <span className="codex-model-open-label">查看模型</span>
           </AssButton>
-        ) : <ProviderActions {...{ p, act, busy, onSelect, onEdit, onRemove }} />}
+        ) : <ProviderActions {...{ p, act, busy, onSelect, onEdit, onRemove }} glass={popup("actions")} />}
       </header>
       {!accountInHeader && !codexSubscription && <div className="supplier-meta">
         <span>{p.nativeAccountId ? `${p.accountCount} 个账户` : `${p.models.length} 个模型`}</span>
@@ -184,7 +189,8 @@ function SourceCard({
         {!!draftCount && <span className="danger">{draftCount} 项未保存</span>}
         <ChevronRight size={15} />
       </div>}
-      <SupplierQuota p={p} quota={quota} accountInHeader={accountInHeader} name={name} />
+      <SupplierQuota p={p} quota={quota} accountInHeader={accountInHeader} name={name}
+        selectGlass={popup("account")} refreshGlass={control("refresh")} />
     </article>
   );
 }
@@ -198,44 +204,25 @@ const InlineModel = memo(function InlineModel({
   act,
   busy,
   onDetails,
-  pointerNear,
+  active,
+  retiring,
+  setPopup,
 }) {
   const [saving, setSaving] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [deleting, setDeleting] = useState(null),
-    [focusVisible, setFocusVisible] = useState(false),
-    [popupHeld, setPopupHeld] = useState(false),
-    [glassRetained, setGlassRetained] = useState(false);
+    [deleting, setDeleting] = useState(null);
   const modelActionsButton = useRef(null),
-    deletePending = useRef(false),
-    activePopups = useRef(new Set());
+    deletePending = useRef(false);
   const value = draft?.value || model,
     dirty = !!draft,
     disabled = saving || !!busy;
-  const glassActive = pointerNear || focusVisible || popupHeld;
-  const renderGlass = glassActive || glassRetained;
-  useEffect(() => {
-    if (glassActive) {
-      setGlassRetained(true);
-    } else if (glassRetained) {
-      const release = setTimeout(() => setGlassRetained(false), 140);
-      return () => clearTimeout(release);
-    }
-  }, [glassActive, glassRetained]);
-  // The popup may move focus out of this row until its closing animation ends.
-  const keepPopupGlass = key => ({
-    onOpenChange: open => {
-      if (!open) return;
-      activePopups.current.add(key);
-      setPopupHeld(true);
-    },
-    onOpenChangeComplete: open => {
-      if (open) return;
-      activePopups.current.delete(key);
-      setPopupHeld(activePopups.current.size > 0);
-    },
-  });
+  const control = key => providerGlassProps(providerGlassKey(model.model, key), active, retiring);
+  const popup = key => ({ ...control(key), ...providerPopupProps(providerGlassKey(model.model, key), setPopup), fillFromCss: true });
+  const select = key => {
+    const { className: triggerClassName, ...props } = popup(key);
+    return { ...props, triggerClassName };
+  };
   const update = (key, next) => {
     setError("");
     setMessage("");
@@ -303,15 +290,8 @@ const InlineModel = memo(function InlineModel({
     <form
       className={"inline-model" + (dirty ? " dirty" : "")}
       data-inline-model={model.model}
-      data-model-glass-idle={glassActive ? undefined : ""}
       aria-label={model.model + " 行内配置"}
       onSubmit={save}
-      onFocusCapture={event => {
-        if (event.currentTarget.contains(event.target)) setFocusVisible(event.target.matches(":focus-visible"));
-      }}
-      onBlurCapture={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocusVisible(false);
-      }}
     >
       <div className="inline-model-fields">
         <label>
@@ -320,7 +300,7 @@ const InlineModel = memo(function InlineModel({
             aria-label={model.model + " 模型 ID"}
             required
             maxLength={250}
-            renderGlass={renderGlass}
+            {...control("id")}
             material="tinted"
             value={value.model}
             onValueChange={next => update("model", next)}
@@ -333,7 +313,7 @@ const InlineModel = memo(function InlineModel({
             aria-label={model.model + " 显示名称"}
             required
             maxLength={250}
-            renderGlass={renderGlass}
+            {...control("name")}
             material="tinted"
             value={value.displayName}
             onValueChange={next => update("displayName", next)}
@@ -344,9 +324,7 @@ const InlineModel = memo(function InlineModel({
           <span>初始接口</span>
           <GlassFormSelect
             label={model.model + " 接口类型"}
-            {...keepPopupGlass("protocol")}
-            renderGlass={renderGlass}
-            fillFromCss
+            {...select("protocol")}
             title={
                 p.id === "official" ? "官方订阅接口固定为 Responses" : "未取得实测结果时的初始接口；注入时按模型检测结果自动选择"
             }
@@ -369,7 +347,7 @@ const InlineModel = memo(function InlineModel({
             max={10000000}
             step={1}
             required
-            renderGlass={renderGlass}
+            {...control("context")}
             material="tinted"
             value={String(value.contextWindow ?? "")}
             onValueChange={(next) => update("contextWindow", next === "" ? "" : Number(next))}
@@ -380,9 +358,7 @@ const InlineModel = memo(function InlineModel({
           <span>默认思维强度</span>
           <GlassFormSelect
             label={model.model + " 默认思维强度"}
-            {...keepPopupGlass("effort")}
-            renderGlass={renderGlass}
-            fillFromCss
+            {...select("effort")}
             value={value.defaultEffort}
             onValueChange={effort => update("defaultEffort", effort)}
             disabled={disabled}
@@ -419,7 +395,7 @@ const InlineModel = memo(function InlineModel({
           {dirty ? (
             <>
               <DialogButton
-                renderGlass={renderGlass}
+                {...control("cancel")}
                 onClick={() => {
                   discard(p.id, model);
                   setError("");
@@ -431,7 +407,7 @@ const InlineModel = memo(function InlineModel({
               <DialogButton
                 type="submit"
                 primary
-                renderGlass={renderGlass}
+                {...control("save")}
                 busy={saving}
                 icon={<Check />}
                 disabled={disabled}
@@ -444,9 +420,7 @@ const InlineModel = memo(function InlineModel({
               <ModelCheckButton provider={p} {...{ model, state, act, busy }} />
               <ActionMenu
                 compact
-                fillFromCss
-                {...keepPopupGlass("actions")}
-                renderGlass={renderGlass}
+                {...popup("actions")}
                 label={model.model + " 模型操作"}
                 triggerRef={modelActionsButton}
                 disabled={disabled}
@@ -520,43 +494,19 @@ const InlineModel = memo(function InlineModel({
   );
 });
 const modelBatchSize = 10;
-const modelHoverReach = 12;
 function ProviderModelRows({ models, children, inline }) {
   const [limit, setLimit] = useState(modelBatchSize);
-  const [pointerModel, setPointerModel] = useState(null);
   const rows = useRef(null), more = useRef(null), focusIndex = useRef(null);
-  const pointer = useRef(null), scrolling = useRef(false);
+  const glass = useProviderGlass(inline);
   const hasMore = limit < models.length;
-  const updatePointerModel = useCallback((target) => {
-    if (!pointer.current || scrolling.current) return;
-    const { x, y } = pointer.current;
-    const find = element => {
-      const row = element?.closest('[data-inline-model]');
-      return row && rows.current?.contains(row) ? row.dataset.inlineModel : null;
-    };
-    setPointerModel(find(target || document.elementFromPoint(x, y)) ||
-      find(document.elementFromPoint(x, y - modelHoverReach)) ||
-      find(document.elementFromPoint(x, y + modelHoverReach)));
-  }, []);
+  const clearPointer = glass.leave;
   useEffect(() => {
     if (!inline) return;
     const dialog = rows.current?.closest('dialog');
     if (!dialog) return;
-    const startScroll = () => {
-      scrolling.current = true;
-      setPointerModel(null);
-    };
-    const finishScroll = () => {
-      scrolling.current = false;
-      updatePointerModel();
-    };
-    dialog.addEventListener('scroll', startScroll, { passive: true });
-    dialog.addEventListener('scrollend', finishScroll);
-    return () => {
-      dialog.removeEventListener('scroll', startScroll);
-      dialog.removeEventListener('scrollend', finishScroll);
-    };
-  }, [inline, updatePointerModel]);
+    dialog.addEventListener('scroll', clearPointer, { passive: true });
+    return () => dialog.removeEventListener('scroll', clearPointer);
+  }, [inline, clearPointer]);
   useEffect(() => {
     const loader = more.current;
     if (!loader || !window.IntersectionObserver) return;
@@ -573,17 +523,15 @@ function ProviderModelRows({ models, children, inline }) {
     rows.current.children[focusIndex.current]?.querySelector("input:not(:disabled), button:not(:disabled)")?.focus();
     focusIndex.current = null;
   }, [limit]);
-  const clearPointer = () => { pointer.current = null; setPointerModel(null); };
-  return <div ref={rows}
-    onPointerMove={inline ? event => {
-      if (event.pointerType === 'touch' || !event.currentTarget.contains(event.target)) return;
-      pointer.current = { x: event.clientX, y: event.clientY };
-      updatePointerModel(event.target);
-    } : undefined}
-    onPointerLeave={inline ? clearPointer : undefined}
-    onPointerCancel={inline ? clearPointer : undefined}
-  >
-    {models.slice(0, limit).map(model => children(model, inline && pointerModel === model.model))}
+  return <div ref={rows} {...(inline ? glass.events : undefined)}>
+    {models.slice(0, limit).map(model => {
+      const prefix = providerGlassPrefix(model.model);
+      return children(model, {
+        active: glass.active?.startsWith(prefix) ? glass.active : null,
+        retiring: glass.retiring?.startsWith(prefix) ? glass.retiring : null,
+        setPopup: glass.setPopup,
+      });
+    })}
     {hasMore && <div ref={more} className="provider-model-more">
       <DialogButton onClick={event => {
         if (event.detail === 0) focusIndex.current = limit;
@@ -626,6 +574,7 @@ export function Providers({
         .includes(search.toLowerCase()),
   );
   const p = all.find((p) => p.id === activeProvider);
+  const galleryGlass = useProviderGlass(!p && !providerEditor && !removeProvider);
   const modelMatches = p?.models.filter(m => `${m.model} ${m.displayName}`.toLowerCase().includes(modelSearch.toLowerCase())) || [];
   const accountClient = p?.nativeAccountId
     ? state.harnesses.clients.find((client) => client.id === p.id.slice(7))
@@ -712,11 +661,12 @@ export function Providers({
             {orderError}
           </p>
         )}
-        <div className="supplier-grid">
+        <div className="supplier-grid" {...galleryGlass.events}>
           {matches.map((source) => (
             <SourceCard
               key={source.id}
               p={source}
+              glass={galleryGlass}
               dragProps={dragProps(source.id)}
               {...{ state, act, busy }}
               onSelect={() => select(source)}
@@ -871,7 +821,7 @@ export function Providers({
               </p>
             )}
             {!!p.models.length && !modelMatches.length && <p className="supplier-empty">没有匹配的模型</p>}
-            {!!modelMatches.length && <ProviderModelRows key={p.id} models={modelMatches} inline={!p.readOnly}>{(m, pointerNear) =>
+            {!!modelMatches.length && <ProviderModelRows key={p.id} models={modelMatches} inline={!p.readOnly}>{(m, glass) =>
                 p.readOnly ? (
                   <div
                     className="native-model-row"
@@ -905,7 +855,7 @@ export function Providers({
                     draft={drafts[modelKey(p.id, m.model)]}
                     change={editDraft}
                     discard={discard}
-                    {...{ state, act, busy, pointerNear }}
+                    {...{ state, act, busy, ...glass }}
                     onDetails={openModelDetails}
                   />
                 )}

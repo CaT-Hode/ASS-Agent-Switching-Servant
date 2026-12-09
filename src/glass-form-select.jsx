@@ -33,7 +33,7 @@ function ScrollableSelectList({ children }) {
 // and native form validation supplied by their original UI SDK primitives.
 export function GlassFormSelect({
   id, label, title, options, value, defaultValue, onValueChange, onOpenChange, onOpenChangeComplete, disabled, required, name,
-  placeholder, className = '', 'aria-describedby': description, visibleLabel = false, renderGlass = true, fillFromCss = false,
+  placeholder, className = '', triggerClassName = '', 'data-provider-glass': providerGlass, 'aria-describedby': description, visibleLabel = false, renderGlass = true, fillFromCss = false,
 }) {
   const [container, setContainer] = useState(null);
   const anchorRef = useCallback(node => setContainer(node?.closest('dialog, [aria-modal="true"]') || null), []);
@@ -61,7 +61,8 @@ export function GlassFormSelect({
       <SelectLabel className={visibleLabel ? 'ass-form-select-label' : 'ass-form-select-label visually-hidden'}>{label}</SelectLabel>
       <SelectTrigger ref={anchorRef} id={id} title={title} aria-describedby={description}
         {...hostProps}
-        data-glass-fill={fillFromCss ? '' : undefined} className="ass-form-select-trigger">
+        data-provider-glass={providerGlass}
+        data-glass-fill={fillFromCss ? '' : undefined} className={`ass-form-select-trigger ${triggerClassName}`}>
         {layer}
         <SelectValue />
         <ChevronDown size={14} aria-hidden="true" />

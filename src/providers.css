@@ -573,36 +573,30 @@
   font-size: 12px;
   overflow-anchor: none;
 }
-@property --ass-model-glass-live {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 0;
-}
-.provider-model-dialog .inline-model {
+.provider-glass-control {
   --model-control-fill: light-dark(#f4f6f5, #2c2c2c);
   --model-control-line: light-dark(#25372c24, #ffffff1a);
-  --model-control-rim: light-dark(#ffffffb3, #ffffff14);
-  --model-control-inner-shadow: light-dark(#33433a16, #00000040);
-  --model-control-outer-shadow: light-dark(#24312912, #00000028);
   --model-control-focus: light-dark(#47735e, #a7d5bf);
-}
-.provider-model-dialog :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .inline-model .ass-compact-menu-trigger) {
   --glass-static-paint: 1;
-  --ass-model-glass-live: 0;
   position: relative;
   isolation: isolate;
-  border-color: transparent !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: var(--ink);
-  transition: --ass-model-glass-live 120ms ease-out;
+}
+.provider-glass-control.ass-glass-primary { --model-control-fill: var(--ass-control-hover); }
+.codex-subscription-card .provider-glass-control.ass-form-select-trigger {
+  --model-control-fill: light-dark(#eff3f0, #343b36);
 }
 .provider-model-dialog .inline-model-fields :is(.ass-glass-field, .ass-form-select-trigger) {
   height: 40px;
-  border: 1px solid var(--model-control-line);
+  border: 1px solid transparent;
   border-radius: 999px;
 }
-.provider-model-dialog :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .inline-model .ass-compact-menu-trigger)::before {
+:is(.provider-gallery, .provider-model-dialog) .provider-glass-control {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.provider-glass-control::before {
   content: "";
   position: absolute;
   z-index: -2;
@@ -610,34 +604,25 @@
   border: 1px solid var(--model-control-line);
   border-radius: inherit;
   background: var(--model-control-fill);
-  box-shadow:
-    inset 0 1px 1px var(--model-control-rim),
-    inset 0 -1px 1px var(--model-control-inner-shadow),
-    0 2px 4px var(--model-control-outer-shadow);
-  opacity: calc(1 - var(--ass-model-glass-live));
+  opacity: 1;
   pointer-events: none;
+  transition: opacity 140ms ease-out;
 }
-.provider-model-dialog :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .inline-model .ass-compact-menu-trigger) > canvas {
-  opacity: var(--ass-model-glass-live);
-  mix-blend-mode: plus-lighter;
+.provider-glass-control > canvas {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
 }
-.provider-model-dialog .inline-model:not([data-model-glass-idle])
-  :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .ass-compact-menu-trigger)[data-glass-ready] {
-  --ass-model-glass-live: 1;
-}
-.provider-model-dialog .inline-model :is(.ass-form-select-trigger, .ass-compact-menu-trigger)[aria-expanded="true"] {
-  transition: none;
+.provider-glass-control.provider-glass-live[data-glass-ready]::before { opacity: 0; }
+.provider-glass-control.provider-glass-live[data-glass-ready] > canvas {
+  opacity: 1;
+  @starting-style { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .provider-model-dialog :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .inline-model .ass-compact-menu-trigger) {
-    transition: none;
-  }
+  .provider-glass-control::before, .provider-glass-control > canvas { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .provider-model-dialog .inline-model:not([data-model-glass-idle])
-    :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .ass-compact-menu-trigger)[data-glass-ready] {
-    --ass-model-glass-live: 0;
-  }
+  .provider-glass-control.provider-glass-live[data-glass-ready]::before { opacity: 1; }
+  .provider-glass-control.provider-glass-live[data-glass-ready] > canvas { opacity: 0; }
 }
 .provider-model-dialog .inline-model-fields .ass-glass-field > input.ass-glass-input:focus-visible {
   outline: none;
@@ -648,12 +633,10 @@
   outline-offset: -1px;
 }
 @media (forced-colors: active) {
-  .provider-model-dialog .inline-model {
+  .provider-glass-control {
+    --model-control-fill: ButtonFace;
     --model-control-line: ButtonText;
     --model-control-focus: Highlight;
-  }
-  .provider-model-dialog :is(.inline-model-fields .ass-glass-field, .inline-model-fields .ass-form-select-trigger, .inline-model .ass-compact-menu-trigger)::before {
-    box-shadow: none;
   }
 }
 .provider-model-dialog .inline-model > footer {

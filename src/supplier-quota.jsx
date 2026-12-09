@@ -85,9 +85,10 @@ export function useSupplierQuota(p, state) {
   return { clientId, client, account, accounts, profile, consoleOnly, balance, queryable, loading, error, setError, refresh };
 }
 
-export function SupplierQuotaRefresh({ name, quota, size = 26 }) {
+export function SupplierQuotaRefresh({ name, quota, size = 26, className = "", ...glass }) {
   return quota.queryable && <AssRefreshButton
-    className="supplier-quota-refresh"
+    {...glass}
+    className={`supplier-quota-refresh ${className}`}
     size={size}
     iconSize={14}
     aria-label={name + " 刷新额度"}
@@ -97,7 +98,8 @@ export function SupplierQuotaRefresh({ name, quota, size = 26 }) {
   />;
 }
 
-export function SupplierQuota({ p, quota, accountInHeader, name = p.name }) {
+export function SupplierQuota({ p, quota, accountInHeader, name = p.name, selectGlass, refreshGlass }) {
+  const { className: triggerClassName, ...selectProps } = selectGlass || {};
   const { clientId, account, accounts, profile, consoleOnly, balance, queryable, loading, error, setError } = quota;
   const codexSubscription = p.id === "official";
   const infoLinks = profile?.infoLinks || [];
@@ -119,6 +121,8 @@ export function SupplierQuota({ p, quota, accountInHeader, name = p.name }) {
             label={name + " 额度账户"}
             value={account.id}
             fillFromCss={codexSubscription}
+            {...selectProps}
+            triggerClassName={triggerClassName}
             title={codexSubscription
               ? quotaAccountCaption(account) + "\n仅选择展示额度的账户，不切换客户端登录"
               : "仅选择展示额度的账户，不切换客户端登录"}
@@ -147,7 +151,7 @@ export function SupplierQuota({ p, quota, accountInHeader, name = p.name }) {
                 : "可用余额"}
           </span>
         )}
-        <SupplierQuotaRefresh name={name} quota={quota} size={codexSubscription ? 32 : undefined} />
+        <SupplierQuotaRefresh name={name} quota={quota} size={codexSubscription ? 32 : undefined} {...refreshGlass} />
       </div>}
       <div className="supplier-quota-content">
       {consoleOnly && <span className="muted tiny">{profile.note}</span>}

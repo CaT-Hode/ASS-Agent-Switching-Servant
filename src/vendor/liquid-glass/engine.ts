@@ -16,7 +16,7 @@
 // COPY THIS FILE VERBATIM. Do not rewrite or "simplify" the shader: the look comes
 // from the exact constants below. MIT — https://github.com/bilalgursen/liquid-glass
 
-import { glassEffectsStrength, glassIsFast, subscribeGlassEffects } from './glass-effects'
+import { glassButtonMotionStrength, glassEffectsStrength, glassIsFast, glassPointerLightStrength, subscribeGlassEffects } from './glass-effects'
 
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]
@@ -1963,7 +1963,7 @@ function createEngine(): GlassEngine | null {
     const s = lights.get(v)
     if (!s) return false
     const held = s.press || s.key
-    const target = LIGHT.on && held ? LIGHT.press : 0
+    const target = LIGHT.on && held && glassPointerLightStrength() > 0 ? LIGHT.press : 0
     if (still) {
       const changed = s.glow.x !== target
       s.glow.x = target
@@ -2024,7 +2024,7 @@ function createEngine(): GlassEngine | null {
   const stepFlash = (v: GlassView, dt: number, still: boolean) => {
     const f = flashes.get(v)
     if (!f) return false
-    if (still) {
+    if (still || glassPointerLightStrength() === 0) {
       const changed = f.glow.x !== 0
       f.glow.x = f.glow.v = f.spread.x = f.spread.v = f.hold = 0
       return changed
@@ -2090,7 +2090,7 @@ function createEngine(): GlassEngine | null {
     const host = hostOf(v)
     if (!host) return false
     const s = p ?? pulledOf(v)
-    if (s.by && (v.pull !== true || !PULL.on)) letGo(v, s)
+    if (s.by && (v.pull !== true || !PULL.on || glassButtonMotionStrength() === 0)) letGo(v, s)
     let sx = 1
     let sy = 1
     let moving = false
@@ -2110,7 +2110,7 @@ function createEngine(): GlassEngine | null {
         const dx = small ? by.nowX - by.x - (at.x - by.cx) : by.nowX - clamp(by.nowX, at.x - w / 2, at.x + w / 2)
         const dy = small ? by.nowY - by.y - (at.y - by.cy) : by.nowY - clamp(by.nowY, at.y - h / 2, at.y + h / 2)
         const limit = small ? PULL.smallReach + PULL.smallReachPerPx * size : Math.min(PULL.reachMax, PULL.reach + PULL.reachPerPx * size)
-        const strength = glassEffectsStrength()
+        const strength = glassButtonMotionStrength()
         tx = rubberBand(dx, limit, PULL.resistance) * strength
         ty = rubberBand(dy, limit, PULL.resistance) * strength
         if (dt > 0) {
@@ -2162,13 +2162,13 @@ function createEngine(): GlassEngine | null {
     // The light turns in half-degree steps (one step is less than a level of rim light on an
     // 8-bit screen), and stays put while it is off: a cursor moving far away, or over glass
     // without cursor light, leaves the frame as it is.
-    const mix = m.cursorLight ? pointer.mix * glassEffectsStrength() : 0
+    const mix = m.cursorLight ? pointer.mix * glassPointerLightStrength() : 0
     const aim = mix > 0 && d > 0.5 ? (Math.round(Math.atan2(dy, dx) * (360 / Math.PI)) * Math.PI) / 360 : -Math.PI / 2
     return { aim, mix }
   }
   /** A glass's light of a press (LIGHT) as its shader takes it (uLight): centre and radius (canvas px, from the lens centre) and how white; null while it is out. */
   const shineOf = (lit: Lit, m: GlassLens): [number, number, number, number] | null => {
-    const shine = LIGHT.on && m.pointerLight !== false ? clamp(lit.glow.x) * glassEffectsStrength() : 0
+    const shine = LIGHT.on && m.pointerLight !== false ? clamp(lit.glow.x) * glassPointerLightStrength() : 0
     if (shine <= 0) return null
     const pageL = 0.2126 * m.surface[0] + 0.7152 * m.surface[1] + 0.0722 * m.surface[2]
     // (A press on a surface beside the control takes the surface's size, not the control's.)
@@ -2263,7 +2263,7 @@ function createEngine(): GlassEngine | null {
     out.push(shapeB.deep * b.g * to, shapeB.reach * b.g * to, shapeB.soft * b.g * to, mine > 0 ? mirrorOf(m) / mine : 0)
     // Its light of a press, where it is on screen.
     const glow = m.glow ?? flashOf(b.v)
-    if (glow) out.push((b.sx + glow.x * b.g - a.sx) * to, (b.sy + glow.y * b.g - a.sy) * to, glow.r * b.g * to, Math.max(0, glow.amount))
+    if (glow) out.push((b.sx + glow.x * b.g - a.sx) * to, (b.sy + glow.y * b.g - a.sy) * to, glow.r * b.g * to, Math.max(0, glow.amount) * glassPointerLightStrength())
     else out.push(0, 0, 1, 0)
     const lit = lights.get(b.v)
     const light = lit ? shineOf(lit, m) : null
@@ -2660,8 +2660,9 @@ function createEngine(): GlassEngine | null {
     set('uLightDir', Math.cos(aim), Math.sin(aim))
     set('uLightMix', lightMix)
     const glow = m.glow ?? flashOf(v)
-    set('uGlow', (glow?.x ?? 0) / unit, (glow?.y ?? 0) / unit, (glow?.r ?? 0) / unit, Math.max(0, glow?.amount ?? 0) * strength)
-    set('uGlowHalo', glow?.halo ? (glow.halo.around === 'blob' && blob ? 2 : 1) : 0, clamp(glow?.halo?.amount ?? 0) * strength)
+    const lightStrength = glassPointerLightStrength()
+    set('uGlow', (glow?.x ?? 0) / unit, (glow?.y ?? 0) / unit, (glow?.r ?? 0) / unit, Math.max(0, glow?.amount ?? 0) * lightStrength)
+    set('uGlowHalo', glow?.halo ? (glow.halo.around === 'blob' && blob ? 2 : 1) : 0, clamp(glow?.halo?.amount ?? 0) * lightStrength)
     set('uGlowBlob', clamp(glow?.blob ?? 1))
     // Pointer light: what the pointer is doing to this glass is worked out here, where the
     // glass's place on screen is fresh; the light itself is advanced once a frame (stepLight).
@@ -2809,7 +2810,7 @@ function createEngine(): GlassEngine | null {
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const still = reduced.matches
-    const target = pointer.active && !still ? 1 : 0
+    const target = pointer.active && !still && glassPointerLightStrength() > 0 ? 1 : 0
     const before = pointer.mix
     pointer.mix += (target - pointer.mix) * Math.min(1, dt * 6)
     if (Math.abs(pointer.mix - target) < 0.002) pointer.mix = target
@@ -2903,7 +2904,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (glassIsFast() || e.pointerType !== 'mouse') return
+      if (glassPointerLightStrength() === 0 || e.pointerType !== 'mouse') return
       pointer.x = e.clientX
       pointer.y = e.clientY
       pointer.active = true
@@ -2922,7 +2923,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
+      if (!PULL.on || glassButtonMotionStrength() === 0 || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
       let held: GlassView | null = null
       let heldHost: HTMLElement | null = null
       for (const v of views) {
@@ -2991,7 +2992,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
+      if (!LIGHT.on || glassPointerLightStrength() === 0 || e.button !== 0 || HANDED_ON.has(e)) return
       beam.x = e.clientX
       beam.y = e.clientY
       beam.over = e.target
@@ -3013,7 +3014,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
+      if (glassPointerLightStrength() === 0 || e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
       // A choice pressed inside a surface lights that surface around it.
       const choice = e.target instanceof Element ? e.target.closest<HTMLElement>(CHOICES) : null
       const chosen = choice && !choice.matches('[data-disabled], [aria-disabled="true"]') ? choice : null
@@ -3045,7 +3046,7 @@ function createEngine(): GlassEngine | null {
   const flashKey = (e: KeyboardEvent) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
     const down = e.type === 'keydown'
-    if (down && e.repeat) return
+    if (down && (e.repeat || glassPointerLightStrength() === 0)) return
     if (!down) {
       for (const f of flashes.values()) f.key = false
       return wake()
@@ -3090,7 +3091,7 @@ function createEngine(): GlassEngine | null {
   const key = (e: KeyboardEvent) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
     const down = e.type === 'keydown'
-    if (down && (!LIGHT.on || e.repeat)) return
+    if (down && (!LIGHT.on || e.repeat || glassPointerLightStrength() === 0)) return
     const focused = document.activeElement
     for (const [v, s] of lights) {
       const held = down && !s.free && !!focused && focused.contains(v.canvas)
@@ -3197,8 +3198,8 @@ function createEngine(): GlassEngine | null {
 let engine: GlassEngine | null | undefined
 
 /** The shared engine (created on first use, client only). `null` = no WebGL2: use the CSS look. */
-export function getGlassEngine(): GlassEngine | null {
-  if (typeof window === 'undefined' || glassIsFast()) return null
+export function getGlassEngine({ allowFast = false } = {}): GlassEngine | null {
+  if (typeof window === 'undefined' || (!allowFast && glassIsFast())) return null
   if (engine === undefined) engine = createEngine()
   return engine
 }

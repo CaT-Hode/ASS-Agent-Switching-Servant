@@ -264,10 +264,11 @@ function App() {
   }, [snapshot, requestActivity]);
   const theme = state?.preferences.theme;
   const glassEffects = state?.preferences.glassEffects;
+  const glassOptions = state?.preferences.glassOptions;
   useLayoutEffect(() => {
     if (theme && document.documentElement.dataset.theme !== theme) applyTheme(theme);
   }, [theme]);
-  useLayoutEffect(() => { setGlassEffects(glassEffects); }, [glassEffects]);
+  useLayoutEffect(() => { setGlassEffects(glassEffects, glassOptions); }, [glassEffects, glassOptions]);
   const [connectionRequest, setConnectionRequest] = useState(null);
   const [providerDetail, setProviderDetail] = useState(null);
   const [conversationTarget, setConversationTarget] = useState(null);
@@ -276,7 +277,7 @@ function App() {
   const shownView = useRef('overview');
   const resumedScroll = useRef(null);
   const canPark = ['overview', 'diagnostics'].includes(view) ||
-    (view === 'settings' && ['general', 'widget', 'updates'].includes(settingsSection));
+    (view === 'settings' && ['general', 'glass', 'widget', 'updates'].includes(settingsSection));
   function remember(input) {
     api
       .call("ui-preferences", input)

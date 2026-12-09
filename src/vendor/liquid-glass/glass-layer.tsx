@@ -39,7 +39,7 @@
 // MIT — https://github.com/bilalgursen/liquid-glass
 
 import { isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { glassEffectsStrength, glassIsFast, subscribeGlassEffects } from './glass-effects'
+import { glassButtonMotionStrength, glassIsFast, subscribeGlassEffects } from './glass-effects'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import {
@@ -730,7 +730,7 @@ export function GlassLayer({
         // A pulse swells the glass as a press does, on top of the hover.
         // (A pointer that holds the glass to pull it keeps it pressed outside it too.)
         const down = pressed || (swell && view.held === true) || greeting
-        const strength = glassEffectsStrength()
+        const strength = glassButtonMotionStrength()
         const target = down ? Math.min(1 + (PRESS_SCALE - 1) * strength, maxScale())
           : hov ? Math.min(1 + (HOVER_SCALE - 1) * strength, maxScale()) : 1
         const a = stepSpring(press, down ? strength : 0, SPRINGS.press, dt)

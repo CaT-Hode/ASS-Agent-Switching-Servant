@@ -1,6 +1,5 @@
 import React from 'react';
 import { RefreshCw } from './icons.jsx';
-import { SettingsSwitch } from './settings-switch.jsx';
 import { GlassFormSelect } from './glass-form-select.jsx';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './vendor/liquid-glass/glass-button-group';
 import './liquid-glass.css';
@@ -14,8 +13,11 @@ export function WslSyncControl({ client, state, act, busy }) {
     <header><div><strong>WSL 自动同步</strong><small>{client.wslOnly
       ? '将 ASS 中可用的供应商模型同步到 WSL 内的 ' + client.name + '。'
       : '继承 Windows 已应用的模型和路由，保留 WSL 会话与其他设置。'}</small></div>
-      <SettingsSwitch label={client.name + ' WSL 自动同步'} checked={item.enabled} disabled={working}
-        onChange={enabled => act('wsl-configure', () => api.call('wsl-configure', client.id, { enabled }))} />
+      <input type="checkbox" className="wsl-checkbox" aria-label={client.name + ' WSL 自动同步'}
+        checked={item.enabled} disabled={working} onChange={event => {
+          const enabled = event.currentTarget.checked;
+          act('wsl-configure', () => api.call('wsl-configure', client.id, { enabled }));
+        }} />
     </header>
     <div className="wsl-sync-actions">
       <div className="wsl-distro"><span>发行版</span><GlassFormSelect label="WSL 发行版" value={wsl.distro}
@@ -40,7 +42,7 @@ export function WslSyncControl({ client, state, act, busy }) {
       {item.lastSync && <small>最近同步：{new Date(item.lastSync).toLocaleString()}</small>}</p>
     {item.binary && <code>{item.binary}</code>}
     {client.wslOnly ? <small>关闭自动同步后，ASS 会撤回受管配置。</small> : <small>{client.id === 'pi' ? '继承 Windows 已接入的 API 模型，自动转接 Windows 本机 HTTP 地址；官方登录独立保留。' : '通过 WSL 本地转接连接 ASS，支持 NAT；无需重启 WSL 或修改网络模式。'}
-      {client.id === 'codex' && '使用本地网关凭据，原 WSL 登录字段加密备份。'}总开关关闭后恢复同步前的受管字段；可在供应商接入区单独关闭各供应商的同步。</small>
+      {client.id === 'codex' && '使用本地网关凭据，原 WSL 登录字段加密备份。'}取消勾选后恢复同步前的受管字段，也可在供应商接入区单独取消某个供应商。</small>
     }
   </section>;
 }

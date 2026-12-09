@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { createToaster, GlassToast, GlassToastTitle, GlassToaster } from "./vendor/liquid-glass/glass-toast";
+import { glassNotificationRipple, subscribeGlassEffects } from "./vendor/liquid-glass/glass-effects";
 import "./liquid-glass.css";
 import "./notifications.css";
 
@@ -13,7 +14,8 @@ export function notify({ message, error }) {
 }
 
 export function Notifications() {
-  return <GlassToaster toaster={toaster} side="bottom" align="end" offset={24}
+  const gather = useSyncExternalStore(subscribeGlassEffects, glassNotificationRipple);
+  return <GlassToaster toaster={toaster} side="bottom" align="end" offset={24} gather={gather}
     title="通知" aria-label="通知" labels={labels}>
     {() => <GlassToast className="ass-notification">
       <GlassToastTitle className="ass-notification-message" />

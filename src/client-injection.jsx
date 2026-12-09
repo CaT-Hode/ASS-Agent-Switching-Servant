@@ -185,8 +185,8 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         const open = openProviders?.get(id) ?? filtered;
         const listId = modelsId + "-" + encodeURIComponent(id);
         const wslChecked = !wslExcluded.has(id);
-        const wslHint = !wsl?.enabled ? '请先在客户端设置中打开 WSL 自动同步。' :
-          '开启后，此供应商在 Windows 已接入的模型会同步到 WSL；关闭只撤回 WSL 中的接入。新开的 WSL 会话会读取配置。';
+        const wslHint = !wsl?.enabled ? '请先在客户端设置中勾选 WSL 自动同步。' :
+          '勾选后，此供应商在 Windows 已接入的模型会同步到 WSL。取消勾选会撤回 WSL 中的接入。';
         return <section className="client-provider" key={id} aria-label={providerName + " 接入供应商"}>
           <div className="client-provider-header">
             <button type="button" className="client-provider-toggle" aria-expanded={open} aria-controls={listId}
@@ -201,15 +201,16 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
               <ChevronRight className="provider-disclosure" size={16} aria-hidden="true" />
             </button>
             <div className="client-provider-actions">
-              {wsl?.binary && <span className="wsl-provider-toggle" title={wslHint}>
+              {wsl?.binary && <label className="wsl-provider-choice" title={wslHint}>
                 <span aria-hidden="true">WSL</span>
-                <button type="button" role="switch" className="provider-injection-switch" aria-label={providerName + ' WSL 同步'}
-                  aria-description={wslHint} aria-checked={wslChecked}
+                <input type="checkbox" className="wsl-checkbox" aria-label={providerName + ' WSL 同步'}
+                  aria-description={wslHint} checked={wslChecked}
                   disabled={!!busy || state.connections.busy || state.wslSync.busy || !wsl.enabled}
-                  onClick={() => act('wsl-configure', () => api.call('wsl-configure', client.id, { providerId: id, enabled: !wslChecked }))}>
-                  <i aria-hidden="true" />
-                </button>
-              </span>}
+                  onChange={event => {
+                    const enabled = event.currentTarget.checked;
+                    act('wsl-configure', () => api.call('wsl-configure', client.id, { providerId: id, enabled }));
+                  }} />
+              </label>}
               {checked && open && <ActionMenu label={`${providerName} 批量操作`} compact fillFromCss disabled={disabled} items={[
                   { label: filtered ? "纳入筛选结果" : "纳入全部模型", disabled: !toInclude.length,
                     action: () => setIncluded(toInclude, true) },

@@ -9,6 +9,7 @@ const defaults = {
   view: "overview",
   theme: "system",
   glassEffects: "full",
+  glassOptions: { pointerLight: "auto", buttonMotion: "auto", notificationRipple: true },
   client: "codex",
   provider: "official",
   officialService: "openai",
@@ -44,6 +45,13 @@ class Preferences {
     const next = { ...this.state };
     if (["system", "light", "dark"].includes(input.theme)) next.theme = input.theme;
     if (["full", "soft", "fast"].includes(input.glassEffects)) next.glassEffects = input.glassEffects;
+    if (input.glassOptions && typeof input.glassOptions === "object" && !Array.isArray(input.glassOptions)) {
+      const { pointerLight, buttonMotion, notificationRipple } = input.glassOptions;
+      next.glassOptions = { ...next.glassOptions };
+      if (["auto", "gentle", "off"].includes(pointerLight)) next.glassOptions.pointerLight = pointerLight;
+      if (["auto", "gentle", "off"].includes(buttonMotion)) next.glassOptions.buttonMotion = buttonMotion;
+      if (typeof notificationRipple === "boolean") next.glassOptions.notificationRipple = notificationRipple;
+    }
     if (typeof input.antigravityHook === "boolean") next.antigravityHook = input.antigravityHook;
     if (typeof input.antigravityMcp === "boolean") next.antigravityMcp = input.antigravityMcp;
     if (input.requestMonitor && typeof input.requestMonitor === "object" && !Array.isArray(input.requestMonitor)) {

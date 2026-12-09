@@ -1,33 +1,12 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@ui-sdk/react/select';
 import { ChevronDown } from './icons.jsx';
+import { GlassSelectList } from './glass-select-list';
 import { glassHost } from './vendor/liquid-glass/glass-layer';
 import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './vendor/liquid-glass/glass-popup';
 import './menus.css';
-
-function syncScrollCues(list) {
-  const { scrollTop, scrollHeight, clientHeight } = list;
-  list.toggleAttribute('data-scroll-above', scrollTop > 1);
-  list.toggleAttribute('data-scroll-below', scrollHeight - scrollTop - clientHeight > 1);
-}
-
-function ScrollableSelectList({ children }) {
-  const list = useRef(null);
-  useLayoutEffect(() => syncScrollCues(list.current));
-  useLayoutEffect(() => {
-    const element = list.current;
-    const observer = new ResizeObserver(() => syncScrollCues(element));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return <SelectList ref={list} onScroll={event => syncScrollCues(event.currentTarget)}>
-    <span aria-hidden="true" className="ass-select-scroll-cue ass-select-scroll-cue-above"><ChevronDown /></span>
-    {children}
-    <span aria-hidden="true" className="ass-select-scroll-cue ass-select-scroll-cue-below"><ChevronDown /></span>
-  </SelectList>;
-}
 
 // Forms and dense toolbars use the shared popup with control sizes, groups,
 // and native form validation supplied by their original UI SDK primitives.
@@ -71,7 +50,7 @@ export function GlassFormSelect({
     <SelectContent container={container ?? undefined} data-glass-popup="" data-glass-skip="" className="ass-form-select-popup"
       sideOffset={10} alignItemWithTrigger={false}>
       <GlassPopupSurface popup={popup} />
-      <ScrollableSelectList>{choices}</ScrollableSelectList>
+      <GlassSelectList>{choices}</GlassSelectList>
     </SelectContent>
   </Select>;
 }

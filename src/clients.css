@@ -632,8 +632,8 @@
 .wsl-distro { display: grid; gap: 5px; flex: 1; font-size: 11px; color: var(--muted); }
 .wsl-sync p { margin: 12px 0 5px; font-size: 12px; }
 .wsl-sync code { display: block; overflow-wrap: anywhere; font-size: 11px; }
-.wsl-provider-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 11px; }
-:is(.wsl-provider-toggle, .wsl-provider-list) .provider-injection-switch { position: relative; inset: auto; flex: none; }
+.wsl-provider-choice { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--muted); font-size: 11px; }
+.wsl-checkbox { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .wsl-provider-list { margin: 10px 0 0; padding: 0 14px; list-style: none; border: 1px solid var(--border); border-radius: 9px; }
 .wsl-provider-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
 .wsl-provider-list li + li { border-top: 1px solid var(--border); }
@@ -699,12 +699,6 @@
 .client-provider-toggle[aria-expanded="true"] .provider-disclosure { transform: rotate(90deg); }
 .client-provider-actions { display: flex; align-items: center; gap: 12px; }
 .client-provider-actions > .provider-injection-switch { position: relative; inset: auto; flex: none; }
-.client-provider-actions .wsl-provider-toggle { gap: 8px; }
-.client-provider-actions .wsl-provider-toggle .provider-injection-switch {
-  transform: scale(.85);
-  transform-origin: left center;
-  margin-inline-end: -5px;
-}
 .client-provider-actions .ass-glass-menu-trigger:not([data-glass-ready]) {
   background: var(--injection-fill);
   border-color: var(--injection-line);

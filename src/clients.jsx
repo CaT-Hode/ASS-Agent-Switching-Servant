@@ -319,11 +319,11 @@ function WslClientPanel({ client, state, act, busy, panelRef }) {
           const enabled = !sync?.excludedProviders?.includes(providerId);
           return <li key={providerId}>
             <span>{providerName}</span>
-            <button type="button" role="switch" className="provider-injection-switch"
-              aria-label={providerName + " WSL 同步"} aria-checked={enabled} disabled={disabled}
-              onClick={() => act("wsl-configure", () => api.call("wsl-configure", client.id, { providerId, enabled: !enabled }))}>
-              <i aria-hidden="true" />
-            </button>
+            <input type="checkbox" className="wsl-checkbox" aria-label={providerName + " WSL 同步"}
+              checked={enabled} disabled={disabled} onChange={event => {
+                const enabled = event.currentTarget.checked;
+                act("wsl-configure", () => api.call("wsl-configure", client.id, { providerId, enabled }));
+              }} />
           </li>;
         })}
       </ul> : <p className="injection-empty">暂无可同步的供应商。</p>}

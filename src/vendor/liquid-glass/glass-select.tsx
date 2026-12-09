@@ -10,8 +10,9 @@
 // kit's engine owns the material. Needs @ui-sdk/core and @ui-sdk/react.
 // Without WebGL2 it is a plain frosted list.
 
-import { Select, SelectContent, SelectItem, SelectLabel, SelectList, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
+import { Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import type { CSSProperties, ReactNode } from 'react'
+import { GlassSelectList } from '../../glass-select-list'
 
 import type { GlassTempo } from './engine'
 import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from './glass-popup'
@@ -66,7 +67,7 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
         className="rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
       >
         <GlassPopupSurface popup={popup} />
-        <SelectList className="max-h-72 overflow-y-auto rounded-[18px] outline-none">
+        <GlassSelectList className="max-h-72 overflow-y-auto rounded-[18px] outline-none">
           {options.map((o, i) => (
             <SelectItem
               key={o.value}
@@ -78,7 +79,7 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
               {o.label}
             </SelectItem>
           ))}
-        </SelectList>
+        </GlassSelectList>
       </SelectContent>
     </Select>
   )

@@ -92,12 +92,14 @@
 .ass-form-select-popup [role="listbox"] {
   max-height: min(24rem, 56vh);
   overflow-y: auto;
-  scrollbar-width: none;
   border-radius: 10px;
-  overscroll-behavior: contain;
   outline: 0;
 }
-.ass-form-select-popup [role="listbox"]::-webkit-scrollbar { display: none; }
+.ass-select-scroll-list {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.ass-select-scroll-list::-webkit-scrollbar { display: none; }
 .ass-select-scroll-cue {
   display: block;
   position: sticky;
@@ -105,7 +107,6 @@
   z-index: 1;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 120ms ease-out;
 }
 .ass-select-scroll-cue-above { inset-block-start: 0; }
 .ass-select-scroll-cue-below { inset-block-end: 0; }
@@ -134,11 +135,9 @@
 }
 .ass-select-scroll-cue-above > svg { inset-block-start: 2px; rotate: 180deg; }
 .ass-select-scroll-cue-below > svg { inset-block-end: 2px; }
-[data-scroll-above] > .ass-select-scroll-cue-above,
-[data-scroll-below] > .ass-select-scroll-cue-below { opacity: 1; }
-@media (prefers-reduced-motion: reduce) {
-  .ass-select-scroll-cue { transition: none; }
-}
+/* While the popup enters or exits, the visible list is still being revealed. */
+[data-slot="select-content"][data-open]:not([data-starting-style], [data-glass-arriving], [data-ending-style])
+  :is([data-scroll-above] > .ass-select-scroll-cue-above, [data-scroll-below] > .ass-select-scroll-cue-below) { opacity: 1; }
 .ass-form-select-popup [data-slot="select-group-label"] {
   padding: 7px 9px 3px;
   color: var(--muted);

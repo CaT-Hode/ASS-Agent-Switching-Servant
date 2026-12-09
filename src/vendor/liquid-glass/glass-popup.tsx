@@ -61,6 +61,7 @@ import { Children, createContext, useEffect, useMemo, useRef, type CSSProperties
 
 import { drawAround, drawDom } from './dom-snapshot'
 import { GLOW, GLOW_SMALL, GOOEY, HANDED_ON, MENU, MORPH, MORPH_GLOW, MORPH_GLOW_SMALL, QUICK, SPRINGS, TEMPO_CSS, clamp, getGlassEngine, lerp, mixRgb, rgbCss, smooth, stepSpring, surfaceColorOf, tempoOf, type GlassEngine, type GlassTempo, type GlassLens, type GlassView, type Rgb, type Spring } from './engine'
+import { glassButtonMotionStrength, glassPointerLightStrength } from './glass-effects'
 import { GlassStyles, useGlassFastMode, whenSettled, type GlassOptics } from './glass-layer'
 
 const DESIGN_HEIGHT = 120
@@ -462,7 +463,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     // A choice in a list lights the list around itself (GLOW.select): a list that stretches or
     // morphs out does it here, where that light can leave with the surface; a growing one
     // (a menu) leaves it to the engine, as every other surface does.
-    if (!host || (grows && inList)) return
+    if (!host || (grows && inList) || glassPointerLightStrength() === 0) return
     // A growing surface takes no more of this light than the press: it stays at its point and
     // fades, without widening with the surface.
     if (grows) wide = false
@@ -481,6 +482,10 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     glowHold = tune.hold
   }
   const stepGlow = (dt: number) => {
+    if (glassPointerLightStrength() === 0) {
+      glow.x = glow.v = glowSpread.x = glowSpread.v = glowHold = glowLevel = 0
+      return false
+    }
     // The light that opens the surface is a flash: it lets go once the surface is part of the
     // way out, however long the press is held, and fades faster than a press on its own.
     const opening = glowWide && isOpen()
@@ -528,10 +533,12 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     // keeps it pressed outside it too. Open, its glass is the surface's, and stays where it is.
     if (triggerView) triggerView.pull = shut
     const down = (pressed || triggerView?.held === true) && shut
-    const target = down ? Math.min(PRESS_SCALE, maxScale()) : hov ? Math.min(HOVER_SCALE, maxScale()) : 1
-    const a = stepSpring(swPress, down ? 1 : 0, SPRINGS.press, dt)
-    const b = stepSpring(swX, hov, SPRINGS.hoverX, dt)
-    const c = stepSpring(swY, hov, SPRINGS.hoverY, dt)
+    const strength = glassButtonMotionStrength()
+    const scale = down ? PRESS_SCALE : hov ? HOVER_SCALE : 1
+    const target = Math.min(lerp(1, scale, strength), maxScale())
+    const a = stepSpring(swPress, down ? strength : 0, SPRINGS.press, dt)
+    const b = stepSpring(swX, hov * strength, SPRINGS.hoverX, dt)
+    const c = stepSpring(swY, hov * strength, SPRINGS.hoverY, dt)
     const d = stepSpring(swScale, target, SPRINGS.press, dt)
     // The engine writes the host's scale: this, times the stretch of a pull.
     if (triggerView) triggerView.grow = swScale.x
@@ -811,7 +818,7 @@ function createMorph(matchWidth: boolean, opening: GlassPopupOpening, from: Glas
     const litAt = (x: number, y: number) => {
       if (!s.lit) return ''
       const d = Math.hypot(x - s.lit.x, y - s.lit.y) / Math.max(s.lit.r, 1)
-      const a = s.lit.amount * Math.exp(-d * d)
+      const a = s.lit.amount * glassPointerLightStrength() * Math.exp(-d * d)
       if (a < 0.02) return ''
       return `brightness(${(1 + a * CONTENT_GLOW.lift).toFixed(3)}) drop-shadow(0 0 ${(CONTENT_GLOW.bloom * Math.min(a, 1)).toFixed(1)}px rgb(255 255 255 / ${(CONTENT_GLOW.alpha * Math.min(a / 2, 1)).toFixed(3)}))`
     }

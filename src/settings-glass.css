@@ -1,0 +1,35 @@
+.settings-glass { container-type: inline-size; }
+.settings-glass-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, .56fr);
+  align-items: start;
+  gap: 16px;
+}
+.settings-glass-options { min-width: 0; }
+.settings-glass .ass-form-glass-select { min-width: 116px; }
+.settings-glass-preview {
+  margin-top: 40px;
+  position: sticky;
+  top: calc(var(--window-chrome-height, 44px) + 14px);
+  overflow: hidden;
+}
+.settings-glass-preview header { padding: 16px; }
+.settings-glass-preview h4 { margin: 0; font-size: 13px; }
+.settings-glass-preview p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.settings-glass-preview-stage {
+  min-height: 190px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 20px;
+  background:
+    linear-gradient(131deg, transparent 49.7%, light-dark(#fcfff49c, #a8c5e25c) 50% 50.4%, transparent 50.7%),
+    radial-gradient(ellipse at 87% 65%, light-dark(#b4d1c0, #407465), transparent 59%),
+    radial-gradient(ellipse at 14% 26%, light-dark(#c2d6ec, #3b4d80), transparent 65%),
+    linear-gradient(118deg, light-dark(#e9eff1, #243049), light-dark(#d6e7e3, #182e2c));
+}
+@container (width < 650px) {
+  .settings-glass-grid { grid-template-columns: minmax(0, 1fr); }
+  .settings-glass-preview { margin-top: 0; position: static; }
+}

@@ -40,7 +40,6 @@
 
 import { drawDom } from './dom-snapshot'
 import { clamp, getGlassEngine, surfaceColorOf } from './engine'
-import { glassEffectsStrength } from './glass-effects'
 
 /**
  * The lean and the ripple. `span` is the length the field is measured by, in CSS px (glimm: the
@@ -500,9 +499,9 @@ function play(
 }
 
 function gatherResources() {
-  if (typeof window === 'undefined' || document.hidden || glassEffectsStrength() < 1) return null
+  if (typeof window === 'undefined' || document.hidden) return null
   if (matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)').matches) return null
-  const engine = getGlassEngine()
+  const engine = getGlassEngine({ allowFast: true })
   if (!engine) return null
   const field = fieldOf()
   return field ? { engine, field } : null

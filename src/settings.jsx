@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { Activity, Download, Folder, Info, Monitor, Settings2, Upload } from './icons.jsx';
+import { Activity, Download, Folder, Info, Layers3, Monitor, Settings2, Upload } from './icons.jsx';
 import { ThemeControl } from './theme.jsx';
 import { Updates } from './updates.jsx';
 import { ExportConfigDialog } from './config-export.jsx';
@@ -9,23 +9,16 @@ import { ClientSettings } from './settings-client.jsx';
 import { SettingsWidgetPreview } from './settings-widget-preview.jsx';
 import { ActionMenu } from './menus.jsx';
 import { GlassFormSelect } from './glass-form-select.jsx';
-import { GlassSegments } from './glass-segments.jsx';
+import { GlassSettings } from './settings-glass.jsx';
 import { AssButton } from './ass-button.jsx';
 import { GlassLens } from './vendor/liquid-glass/glass-lens';
 import { WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, widgetWidth, widgetWidthSetting } from '../core/request-widget-view.mjs';
 import './settings.css';
 
 const sections = [
-  ['general', '常规', Settings2], ['widget', '请求悬浮窗', Activity], ['clients', '客户端', Monitor],
+  ['general', '常规', Settings2], ['glass', '液态玻璃', Layers3], ['widget', '请求悬浮窗', Activity], ['clients', '客户端', Monitor],
   ['data', '用量与数据', Folder], ['updates', '版本与更新', Info],
 ];
-
-const glassEffectOptions = [['full', '完整'], ['soft', '轻柔'], ['fast', '流畅']];
-const glassEffectDetails = {
-  full: '保留折射、指针反馈、弹簧和通知波纹。',
-  soft: '减弱指针跟随、高光和回弹，保留玻璃折射。',
-  fast: '使用轻量材质，减少实时折射、指针反馈和玻璃动画。',
-};
 
 export function SettingsRow({ label, detail, children }) {
   return <div className="settings-row">
@@ -166,13 +159,14 @@ export function Settings({ state, act, busy, section, setSection, remember }) {
           <SettingsRow label="主题" detail="选择浅色、跟随系统或深色。">
             <ThemeControl value={preferences.theme} onChange={theme => remember({ theme })} />
           </SettingsRow>
-          <SettingsRow label="液态玻璃强度" detail={glassEffectDetails[glassEffects]}>
-            <GlassSegments label="液态玻璃强度" value={glassEffects} items={glassEffectOptions}
-              onChange={value => remember({ glassEffects: value })} />
+          <SettingsRow label="液态玻璃" detail="调整玻璃的折射、高光和互动方式。">
+            <AssButton onClick={() => setSection('glass')}>打开设置</AssButton>
           </SettingsRow>
           <SwitchRow label="开机启动" detail="登录 Windows 后在后台启动 ASS。"
             checked={state.autoStart} disabled={!!busy} onChange={value => act('auto', () => window.ass.call('autostart', value))} />
         </div>}
+        {section === 'glass' && <GlassSettings {...{ preferences, act, busy, remember }}
+          widget={state.requestWidget || preferences.requestWidget || {}} openWidget={() => setSection('widget')} />}
         {section === 'widget' && <WidgetSettings widget={state.requestWidget || preferences.requestWidget || {}}
           quotaChoices={state.widgetQuotaChoices || []} theme={preferences.theme} {...{ act, busy, glassEffects }} />}
         {section === 'clients' && <ClientSettings {...{ state, busy, act }} />}

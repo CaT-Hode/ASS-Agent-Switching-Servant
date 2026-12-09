@@ -47,7 +47,7 @@ export function SettingsSwitch({ label, checked, disabled, onChange, describedBy
 
   useLayoutEffect(() => {
     if (pointer.current) cancel();
-    if (!disabled) motion.current?.sync(checked, { reduced: reducedMotion() });
+    motion.current?.sync(checked, { reduced: disabled || reducedMotion() });
   }, [checked, disabled]);
 
   function updateDrag(event) {

@@ -137,6 +137,7 @@ function requestAss({ port, token, method = "GET", path: reqPath, body, timeoutM
     const req = http.request(
       {
         hostname: "127.0.0.1",
+        agent: false,
         port,
         path: reqPath,
         method,

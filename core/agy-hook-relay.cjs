@@ -46,6 +46,7 @@ function deliverHookEvent({ port, token, payload, timeoutMs = 1200 }) {
     const req = http.request(
       {
         hostname: "127.0.0.1",
+        agent: false,
         port,
         path: "/agy-events",
         method: "POST",

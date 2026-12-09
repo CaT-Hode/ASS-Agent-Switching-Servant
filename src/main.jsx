@@ -224,7 +224,7 @@ function Diagnostics({ state, providers, act, busy }) {
           <div>
             <dt>路由入口</dt>
             <dd className="mono">
-              http://127.0.0.1:{state.service.port}/clients/ASS/v1
+              http://localhost:{state.service.port}/clients/ASS/v1
             </dd>
           </div>
           <div>

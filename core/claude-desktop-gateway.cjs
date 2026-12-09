@@ -5,6 +5,7 @@ const { execFile, execFileSync } = require("node:child_process");
 const { isDeepStrictEqual: equal, promisify } = require("node:util");
 const { atomic, read, document, edit } = require("./native-fields.cjs");
 const { claudeModels } = require("./claude-models.cjs");
+const { clientBaseUrl } = require("./loopback.cjs");
 
 const POLICY = "HKCU\\SOFTWARE\\Policies\\Claude";
 const MACHINE_POLICY = "HKLM\\SOFTWARE\\Policies\\Claude";
@@ -111,7 +112,7 @@ function desired(token, port, providers, egressHosts = defaultEgress) {
   const profile = {
     inferenceProvider: "gateway",
     inferenceCredentialKind: "static",
-    inferenceGatewayBaseUrl: `http://127.0.0.1:${port}/clients/claude/models`,
+    inferenceGatewayBaseUrl: clientBaseUrl("claude", port) + "/models",
     inferenceGatewayApiKey: token,
   };
   if (providers) {
@@ -214,7 +215,7 @@ class ClaudeDesktopGateway {
     const stored = profile[gatewayKey];
     if (typeof stored !== "string" || !stored.trimStart().startsWith(sealedPrefix) ||
         profile.inferenceProvider !== "gateway" || profile.inferenceCredentialKind !== "static" ||
-        !/^http:\/\/127\.0\.0\.1:\d{1,5}\/clients\/claude\/models$/.test(profile.inferenceGatewayBaseUrl)) return stored;
+        !/^http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5}\/clients\/claude\/models$/.test(profile.inferenceGatewayBaseUrl)) return stored;
     if (this.sealedCredential?.stored !== stored) {
       this.sealedCredential = { stored, clear: unprotectGatewayKey(stored.trimStart().slice(sealedPrefix.length)) };
     }
@@ -231,6 +232,20 @@ class ClaudeDesktopGateway {
       const data = json(text);
       return { text, data, digest: this.profileHash(data) };
     } catch { return { text, data: null, digest: null }; }
+  }
+  loopbackMigration(port) {
+    const before = read(this.file), owner = this.owner();
+    if (owner?.version !== 2) return [];
+    const profile = this.ownedProfile(owner), nextUrl = clientBaseUrl("claude", port) + "/models";
+    if (profile.digest !== owner.hash ||
+        profile.data?.inferenceGatewayBaseUrl !== nextUrl.replace("localhost:", "127.0.0.1:")) return [];
+    // Change only the endpoint in the owned profile, even if a different
+    // profile is selected. Keep managed policies and the encrypted key intact.
+    const next = { ...profile.data, inferenceGatewayBaseUrl: nextUrl };
+    return [
+      { file: this.profileFile(owner.id), before: profile.text, after: JSON.stringify(next, null, 2) + "\n" },
+      { file: this.file, before, after: JSON.stringify({ ...owner, hash: this.profileHash(next) }, null, 2) + "\n" },
+    ];
   }
   status(token, port, providers) {
     const { user, machine } = this.statusPolicies(), owner = this.owner();

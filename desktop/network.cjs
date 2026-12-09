@@ -1,5 +1,6 @@
 const { execFile } = require('node:child_process');
 const path = require('node:path');
+const { isLoopbackHost } = require('../core/loopback.cjs');
 let direct;
 const agents = new Map();
 const systemRoutes = new Map();
@@ -26,6 +27,9 @@ function systemProxy(origin) {
     systemRoutes.delete(oldest);
   }
   systemRoutes.set(origin, { until: now + 60000, value });
+  value.catch(() => {
+    if (systemRoutes.get(origin)?.value === value) systemRoutes.delete(origin);
+  });
   return value;
 }
 
@@ -45,7 +49,9 @@ function fromPartition() {
       else dispatcher = undefined;
     },
     async fetch(input, options) {
-      const route = dispatcher || (mode === 'direct' ? proxy('') : proxy(await systemProxy(new URL(input).origin)));
+      const url = new URL(input);
+      const route = dispatcher || (mode === 'direct' || isLoopbackHost(url.hostname)
+        ? proxy('') : proxy(await systemProxy(url.origin)));
       return fetch(input, { ...options, dispatcher: route });
     },
   };

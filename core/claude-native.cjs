@@ -4,6 +4,7 @@ const path = require("node:path");
 const { isDeepStrictEqual: equal } = require("node:util");
 const { document, edit, read } = require("./native-fields.cjs");
 const { claudeModelSettings, claudeModelEnv, CLAUDE_MODEL_ENV: MODEL_ENV } = require("./accountless.cjs");
+const { clientBaseUrl } = require("./loopback.cjs");
 const CLEAR_ENV = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"];
 const CLOUD_ENV = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 const SETTING_KEYS = ["model", "autoCompactWindow", "availableModels", "enforceAvailableModels", "modelPicker", "apiKeyHelper"];
@@ -52,7 +53,7 @@ function specs(manager, plan) {
   if (!plan?.accountless) return [];
   const t = targets(manager), selected = plan.defaultModel.model;
   const { modelSettings, ...settings } = claudeModelSettings(plan.providers, selected);
-  const base = `http://127.0.0.1:${manager.options?.port || 25819}/clients/claude/models`;
+  const base = clientBaseUrl("claude", manager.options?.port || 25819) + "/models";
   const env = { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: plan.localToken,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
     ...claudeModelEnv(plan.providers, selected, plan.autoModeModel),
@@ -164,6 +165,20 @@ function check(record) {
       throw Error("CC 无账号启动字段被外部修改，请先一键修复：" + f.path.join("."));
   }
 }
+function migrateLoopback(record, port) {
+  const nextUrl = clientBaseUrl("claude", port) + "/models";
+  const field = record?.fields.find(f => equal(f.path, ["env", "ANTHROPIC_BASE_URL"]));
+  if (field?.after.value !== nextUrl.replace("localhost:", "127.0.0.1:")) return { record, files: [] };
+  check(record);
+  const before = read(field.file);
+  if (!equal(valueAt(document(before, "json").data, field.path), field.after))
+    throw Error("CC 接入地址同时被修改，未迁移");
+  const next = { ...field, after: present(nextUrl) };
+  return {
+    record: { ...record, fields: record.fields.map(f => f === field ? next : f) },
+    files: [{ file: field.file, before, after: edit(before, "json", field.path, next.after) }],
+  };
+}
 function fingerprint(manager, record, route) {
   const fields = new Map(), docs = new Map();
   // Native startup may initialize onboarding and update project state. Guard
@@ -175,4 +190,4 @@ function fingerprint(manager, record, route) {
     return [file, keys, valueAt(docs.get(file), keys)];
   });
 }
-module.exports = { targets, validate, plan, check, fingerprint, clearRoutedSelections };
+module.exports = { targets, validate, plan, check, migrateLoopback, fingerprint, clearRoutedSelections };

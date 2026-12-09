@@ -16,6 +16,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { Router } = require("../core/router.cjs");
+const { clientBaseUrl } = require("../core/loopback.cjs");
 const { Store } = require("../core/store.cjs");
 const { ConfigManager, atomic } = require("../core/config.cjs");
 const { normalizeModel, codexModelId } = require("../core/models.cjs");
@@ -786,7 +787,7 @@ async function diagnose(providerId, modelName, signal) {
       const headers = official
         ? readAuth()
         : { authorization: "Bearer ass-local-diagnostic" };
-      const r = await fetch(
+      const r = await directSession.fetch(
         `http://127.0.0.1:${router.port}/diagnostics/v1/responses`,
         {
           method: "POST",
@@ -1218,6 +1219,7 @@ else {
         hasCodexLogin: () => codexOfficialAuth.hasChatGptLogin(),
       });
       if (proxyConfig.recoveryError) runtimeHealth.record('codex-recovery', Error(proxyConfig.recoveryError));
+      if (proxyConfig.claudeRecoveryError) runtimeHealth.record('claude-recovery', Error(proxyConfig.claudeRecoveryError));
       harnesses.options.proxyConfig = proxyConfig;
       const agyCapabilities = () => {
         const caps = {};
@@ -1786,7 +1788,7 @@ else {
           throw Error("请先完成 Claude Code 的模型接入和无账号配置");
         if (!router.server) await router.start(servicePort);
         await clipboard.writeText(kind === "url"
-          ? `http://127.0.0.1:${servicePort}/clients/claude/models`
+          ? clientBaseUrl("claude", servicePort) + "/models"
           : applied.localToken);
         return { ok: true };
       });

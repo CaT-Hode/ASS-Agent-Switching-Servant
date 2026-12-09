@@ -103,6 +103,8 @@ class ProxyConfig {
     };
     try { this.autoRecoverCodex(); }
     catch (error) { this.recoveryError = error.message; }
+    try { this.migrateClaudeLoopback(); }
+    catch (error) { this.claudeRecoveryError = error.message; }
   }
   autoRecoverCodex() {
     if (this.error || this.pending || !this.clients.codex || typeof this.config.ownedCurrent !== 'function') return false;
@@ -113,7 +115,11 @@ class ProxyConfig {
     if (!recovered && this.clients.codex.attachment && !equal(this.clients.codex.attachment, record)) return false;
     // Prove every transport field independently of comments. Native TOML
     // writers can remove/reorder markers without changing any owned value.
-    this.config.ownedCurrent(record, current, false);
+    const { owned } = this.config.ownedCurrent(record, current, false);
+    if (owned[0].openai_base_url === this.config.legacyBaseUrl) {
+      this.repair('codex');
+      return true;
+    }
     try { this.config.ownedCurrent(record, current); }
     catch {
       this.repair('codex');
@@ -138,6 +144,16 @@ class ProxyConfig {
     }
     this.codexRecovery.save(record);
     return false;
+  }
+  migrateClaudeLoopback() {
+    const applied = this.clients.claude;
+    if (this.error || this.pending || !applied?.accountless) return;
+    const port = this.manager.options?.port || 25819;
+    const native = claudeNative.migrateLoopback(applied.nativeClaude, port);
+    const files = [...native.files, ...(this.desktop?.loopbackMigration?.(port) || [])];
+    if (!files.length) return;
+    this.checkFiles('claude');
+    this.commit({ ...this.clients, claude: { ...applied, nativeClaude: native.record } }, files);
   }
   supports(id) { return IDS.includes(id); }
   predictionAvailable() { try { return this.hasCodexLogin() === true; } catch { return false; } }

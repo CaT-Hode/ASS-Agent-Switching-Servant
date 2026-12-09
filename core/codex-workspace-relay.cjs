@@ -59,7 +59,7 @@ class CodexWorkspaceRelay {
       try { if (!bundle.port) this.save({...bundle,port:server.address().port}); }
       catch (error) { server.close(); throw error; }
       this.server=server;
-      const base=`https://127.0.0.1:${server.address().port}/backend-api/`;
+      const base=`https://localhost:${server.address().port}/backend-api/`;
       this.options={args:[`--ignore-certificate-errors-spki-list=${bundle.pin}`],env:{
         CODEX_APP_SERVER_CHATGPT_BASE_URL:base, CODEX_CA_CERTIFICATE:bundle.caFile,
       }};

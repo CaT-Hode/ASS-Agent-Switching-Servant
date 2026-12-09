@@ -3,6 +3,7 @@ const path = require("node:path");
 const TOML = require("@iarna/toml");
 const { isDeepStrictEqual: equal } = require("node:util");
 const { memoRead } = require("./read-scope.cjs");
+const { clientBaseUrl } = require("./loopback.cjs");
 const START = "# >>> ass managed start";
 const END = "# <<< ass managed end";
 // Codex owns these live UI preferences even when they happen to sit between
@@ -50,7 +51,7 @@ function withoutOwn(text) {
     "",
   );
 }
-function prepareConfig(text, catalog, baseUrl = "http://127.0.0.1:25819/clients/ASS/v1", defaultModel = null, localToken = "", gatewayAuth = false) {
+function prepareConfig(text, catalog, baseUrl = clientBaseUrl('codex', 25819) + '/v1', defaultModel = null, localToken = "", gatewayAuth = false) {
   if (text.includes("aimami-relay codex-router top start"))
     throw new Error(
       "检测到其他路由工具仍接管 Codex。请先关闭旧路由，再点击接入。",
@@ -61,6 +62,7 @@ function prepareConfig(text, catalog, baseUrl = "http://127.0.0.1:25819/clients/
   const replaced = {};
   if (["ASS", "ass_router", "aimai1"].includes(parsed.model_provider) ||
     parsed.model_catalog_json === catalog || parsed.openai_base_url === baseUrl ||
+    baseUrl.startsWith('http://localhost:') && parsed.openai_base_url === baseUrl.replace('http://localhost:', 'http://127.0.0.1:') ||
     parsed.model_providers?.openai ||
     parsed.model_providers?.ASS ||
     parsed.model_providers?.ass_router ||
@@ -113,10 +115,14 @@ class ConfigManager {
     this.dataDir = dataDir;
     this.catalog = path.join(dataDir, "catalog.json");
     this.record = path.join(dataDir, "codex-attachment.json");
-    this.baseUrl = `http://127.0.0.1:${port}/clients/ASS/v1`;
+    this.baseUrl = clientBaseUrl('codex', port) + '/v1';
+    this.legacyBaseUrl = this.baseUrl.replace('http://localhost:', 'http://127.0.0.1:');
     // v0.3.28 ownership is accepted only so explicit sync/repair/detach can
     // restore its saved baseline. New attachments never write this endpoint.
     this.legacyChatgptBaseUrl = `http://127.0.0.1:${port}/clients/ASS/backend-api/`;
+  }
+  ownsBaseUrl(url) {
+    return url === this.baseUrl || url === this.legacyBaseUrl;
   }
   status() {
     return memoRead(this, ['status'], () => this.readStatus());
@@ -211,7 +217,7 @@ class ConfigManager {
         !(top.model_provider === 'ASS' || top.model_provider === 'openai' &&
           (provider?.requires_openai_auth === true && provider.experimental_bearer_token === undefined ||
            provider?.requires_openai_auth === false && typeof provider.experimental_bearer_token === 'string' && provider.experimental_bearer_token.length > 0)) ||
-        top.model_catalog_json !== this.catalog || top.openai_base_url !== this.baseUrl ||
+        top.model_catalog_json !== this.catalog || !this.ownsBaseUrl(top.openai_base_url) ||
         (top.cli_auth_credentials_store !== undefined && top.cli_auth_credentials_store !== 'file') ||
         (top.chatgpt_base_url !== undefined && (top.chatgpt_base_url !== this.legacyChatgptBaseUrl ||
           !Object.hasOwn(record.replaced || {}, "chatgpt_base_url"))) ||
@@ -221,7 +227,7 @@ class ConfigManager {
         !equal(Object.keys(owned[1]), ["model_providers"]) ||
         !equal(Object.keys(owned[1].model_providers || {}), ["ASS"]) ||
         !provider || Object.keys(provider).some(k => !providerKeys.includes(k)) ||
-        provider.name !== "ASS" || provider.base_url !== this.baseUrl || provider.wire_api !== "responses" ||
+        provider.name !== "ASS" || provider.base_url !== top.openai_base_url || provider.wire_api !== "responses" ||
         provider.supports_websockets !== false ||
         !(provider.requires_openai_auth === true && provider.experimental_bearer_token === undefined ||
           provider.requires_openai_auth === false && typeof provider.experimental_bearer_token === "string" && provider.experimental_bearer_token.length > 0))
@@ -264,7 +270,8 @@ class ConfigManager {
         const defaultModel = top.model && top.model_reasoning_effort !== undefined
           ? { model: live.model, effort: live.model_reasoning_effort || top.model_reasoning_effort } : null;
         const provider = live.model_providers?.ASS;
-        const prepared = prepareConfig(baseline, this.catalog, this.baseUrl, defaultModel,
+        if (!this.ownsBaseUrl(top.openai_base_url)) continue;
+        const prepared = prepareConfig(baseline, this.catalog, top.openai_base_url, defaultModel,
           provider?.experimental_bearer_token || '', provider?.requires_openai_auth === true);
         let expected = prepared.text.match(/# >>> ass managed start[\s\S]*?# <<< ass managed end/g);
         const replaced = prepared.replaced;
@@ -338,7 +345,7 @@ class ConfigManager {
       const parsed = TOML.parse(current);
       if (current.includes(END) || ["ASS", "ass_router", "aimai1"].includes(parsed.model_provider) ||
           ["ASS", "ass_router", "aimai1"].some(k => Object.hasOwn(parsed.model_providers || {}, k)) ||
-          parsed.model_catalog_json === this.catalog || parsed.openai_base_url === this.baseUrl)
+          parsed.model_catalog_json === this.catalog || this.ownsBaseUrl(parsed.openai_base_url))
         throw Error("Codex 配置中存在无法归属的 ASS 字段，请先检查配置，未自动删除");
       return null;
     }
@@ -394,7 +401,7 @@ class ConfigManager {
       if (!SELECTION_KEYS.includes(key) || !Object.hasOwn(parsed, key)) target[key] = value;
     target.model_providers ||= {};
     Object.assign(target.model_providers, savedProviders);
-    let recordUpdate = recovered ? { file: this.record, before: recordText, after: JSON.stringify(record) } : undefined;
+    const replaced = { ...record.replaced };
     if (owned[0].chatgpt_base_url !== undefined) {
       // Repair the already-applied snapshot, never model/provider drafts.
       // Restore the old account backend and retire its ownership atomically
@@ -405,11 +412,20 @@ class ConfigManager {
       else {
         target.chatgpt_base_url = baseline;
       }
-      const replaced = { ...record.replaced };
       delete replaced.chatgpt_base_url;
-      recordUpdate = { file: this.record, before: recordText,
-        after: JSON.stringify({ ...record, replaced, blocks: expected }) };
     }
+    if (owned[0].openai_base_url === this.legacyBaseUrl) {
+      // Keep OAuth, the applied catalog and the session's provider unchanged.
+      // Codex's proxy resolution treats named localhost differently from IPs.
+      target.openai_base_url = this.baseUrl;
+      target.model_providers.ASS = { ...target.model_providers.ASS, base_url: this.baseUrl };
+      expected[0] = expected[0].replace(/^openai_base_url\s*=.*$/m, `openai_base_url = ${JSON.stringify(this.baseUrl)}`);
+      expected[1] = expected[1].replace(/^base_url\s*=.*$/m, `base_url = ${JSON.stringify(this.baseUrl)}`);
+    }
+    const updatedRecord = { ...record, replaced, blocks: expected };
+    this.validateRecord(updatedRecord);
+    const recordUpdate = recovered || !equal(record, updatedRecord)
+      ? { file: this.record, before: recordText, after: JSON.stringify(updatedRecord) } : undefined;
     // The common native-write case needs no normalization or config write at
     // all. For a real repair, rebuild owned fields around all existing native
     // preferences, even when Codex has moved them inside a marker region.

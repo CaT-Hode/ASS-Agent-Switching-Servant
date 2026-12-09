@@ -22,6 +22,7 @@ const { ACCOUNT_SERVICES, officialApiService, acceptsApiAccount, acceptsNativeAc
 const { nativeOfficialProvider } = require("./native-official.cjs");
 const { nativeApiProfiles: discoverNativeApiProfiles, sameApi } = require("./native-suppliers.cjs");
 const { withReadScope, memoRead } = require("./read-scope.cjs");
+const { clientBaseUrl, withLoopbackBypass } = require("./loopback.cjs");
 const {
   inspectCredentials,
   discoverNative,
@@ -195,7 +196,7 @@ function authSummary(harness, dir) {
   };
 }
 function routeConfig(harness, p, m, dir, token, catalog, port = 25819) {
-  const clientBase = `http://127.0.0.1:${port}/clients/${harness === "codex" ? "ASS" : harness}`;
+  const clientBase = clientBaseUrl(harness, port);
   const env = { ASS_LOCAL_TOKEN: token },
     files = [],
     args = [];
@@ -1111,7 +1112,7 @@ class HarnessManager {
               "此 Codex 授权账户含既有配置，请先检查其配置；ASS 不会直接覆盖",
             );
           const applied = this.options.proxyConfig?.clients.codex;
-          const baseUrl = `http://127.0.0.1:${this.options.port || 25819}/clients/ASS/v1`;
+          const baseUrl = clientBaseUrl('codex', this.options.port || 25819) + '/v1';
           const catalog = applied ? `model_catalog_json = ${JSON.stringify(this.options.proxyConfig.config.catalog)}\n` : "";
           const defaultModel = applied?.defaultModel ? `model = ${JSON.stringify(applied.defaultModel.model)}\nmodel_reasoning_effort = ${JSON.stringify(applied.defaultModel.effort)}\n` : "";
           // Keep native OAuth visible in account launches. The local gateway
@@ -1479,13 +1480,16 @@ class HarnessManager {
   }
   async launchPlan(harness, plan, account, action, launcher) {
     if (harness !== "antigravity") this.materialize(plan);
+    // Native providers can use local URLs too. Only bypass loopback and retain
+    // the child's HTTP(S) proxy and all existing exceptions for remote hosts.
+    const env = withLoopbackBypass(plan.env);
     if (harness === 'opencode' && require('./opencode-version.cjs').version(launcher, plan.dir) === 2 && !plan.args.includes('--standalone'))
       plan = { ...plan, args: [...plan.args, '--standalone'] };
     if (harness === 'opencode' && plan.nativeCredential) {
       const row = require('./opencode-version.cjs').selected(plan.nativeCredential);
       if (!row.active) await new Promise((resolve, reject) => execFile(launcher.executable,
         [...launcher.args, 'auth', 'switch', row.integrationID, row.id, '--standalone'],
-        { env: plan.env, windowsHide: true, timeout: 30000, maxBuffer: 1024 ** 2 },
+        { env, windowsHide: true, timeout: 30000, maxBuffer: 1024 ** 2 },
         error => error ? reject(Error('OpenCode 原生账户切换失败，未启动')) : resolve()));
     }
     const workspace =
@@ -1520,7 +1524,7 @@ class HarnessManager {
         `if ($session.HasExited) { Write-Output ('EXIT ' + $session.ExitCode) } else { Write-Output ('PID ' + $session.Id) }\n`;
       const status = await new Promise((resolve, reject) => {
         execFile(terminal, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(helper, "utf16le").toString("base64")],
-          { env: plan.env, cwd: workspace, windowsHide: true, timeout: 10000, maxBuffer: 4096 },
+          { env, cwd: workspace, windowsHide: true, timeout: 10000, maxBuffer: 4096 },
           (error, stdout) => error ? reject(Error("无法打开客户端终端：" + (error.killed ? "启动超时" : error.code || "启动器出错"), { cause: error })) : resolve(stdout.trim()));
       });
       const result = /^(PID|EXIT) (\d+)$/.exec(status);
@@ -1531,7 +1535,7 @@ class HarnessManager {
     } else {
       const child = (this.options.spawn || spawn)(terminal,
         ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-        { env: plan.env, cwd: workspace, detached: true, stdio: "ignore", windowsHide: false });
+        { env, cwd: workspace, detached: true, stdio: "ignore", windowsHide: false });
       await new Promise((resolve, reject) => {
         child.once("spawn", resolve);
         child.once("error", reject);

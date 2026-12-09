@@ -10,6 +10,7 @@ const { compactTokenLimit } = require('./context-budget.cjs');
 const { codexModelId } = require('./models.cjs');
 const { compareCatalogPriority } = require('./codex-default-models.cjs');
 const { ids } = require('./client-registry.cjs');
+const { clientBaseUrl, isLoopbackHost, loopbackOrigin } = require('./loopback.cjs');
 const { API_KEY_ENV, freehandModels } = require('./freehand.cjs');
 const CLIENTS = ids('wsl');
 const MODEL_PREFERENCES = {
@@ -86,6 +87,7 @@ function planFiles(desired, previous = [], contents, client) {
 }
 function projection(id, source, info, base, contents = {}) {
   const dir = info.dirs[id], file = name => path.posix.join(dir, name);
+  const gateway = id === 'pi' ? null : clientBaseUrl(id, new URL(base).port);
   const fields = (name, values, format = 'json') => ({ file: file(name), format,
     fields: Object.entries(values).map(([key, value]) => ({ keys: [key], value })) });
   if (id === 'codex') {
@@ -94,7 +96,7 @@ function projection(id, source, info, base, contents = {}) {
     return [fields('config.toml', { model, model_reasoning_effort: source.effort,
       model_context_window: source.contextWindow,
       model_auto_compact_token_limit: compactTokenLimit(source.contextWindow),
-      model_provider: 'openai', cli_auth_credentials_store: 'file', openai_base_url: base + '/clients/ASS/v1', model_catalog_json: file('ass-models.json') }, 'toml'),
+      model_provider: 'openai', cli_auth_credentials_store: 'file', openai_base_url: gateway + '/v1', model_catalog_json: file('ass-models.json') }, 'toml'),
       fields('auth.json', { auth_mode: 'apikey', OPENAI_API_KEY: source.plan.localToken, tokens: undefined }),
       { file: file('ass-models.json'), format: 'raw', text: JSON.stringify(source.plan.catalog, null, 2) }];
   }
@@ -103,7 +105,7 @@ function projection(id, source, info, base, contents = {}) {
     if (!selected) throw Error('请先同步 Windows Claude Code 接入');
     const { modelSettings, ...settings } = claudeModelSettings(source.plan.providers, selected);
     const env = { ...claudeModelEnv(source.plan.providers, selected, source.plan.autoModeModel),
-      ANTHROPIC_BASE_URL: base + '/clients/claude/models', ANTHROPIC_AUTH_TOKEN: source.token,
+      ANTHROPIC_BASE_URL: gateway + '/models', ANTHROPIC_AUTH_TOKEN: source.token,
       ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_CUSTOM_HEADERS: '',
       CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_FOUNDRY: '0',
       CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
@@ -123,7 +125,7 @@ function projection(id, source, info, base, contents = {}) {
     return [
       fields('config.json', { provider: 'openai-responses', model: choice.id,
         reasoning_effort: effort === 'ultra' ? 'max' : effort,
-        gateway: { api_base: base + '/clients/freehand/v1', api_key_env: API_KEY_ENV } }),
+        gateway: { api_base: gateway + '/v1', api_key_env: API_KEY_ENV } }),
       { file: file('auth.json'), format: 'json', fields: [{ keys: ['api_keys', API_KEY_ENV], value: source.localToken }] },
     ];
   }
@@ -274,7 +276,7 @@ class WslSync {
     const state = await this.run(this.state.distro, { action: 'bridge', source: this.helper,
       config: { executable, script: relay, port } });
     await this.run(this.state.distro, { action: 'probe', port: state.port });
-    return 'http://127.0.0.1:' + state.port;
+    return loopbackOrigin(state.port);
   }
   async piSource(source) {
     const result = structuredClone(source), routes = new Map();
@@ -282,7 +284,7 @@ class WslSync {
       const value = field.value;
       if (!value?.baseUrl) continue;
       const url = new URL(value.baseUrl);
-      if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) continue;
+      if (!isLoopbackHost(url.hostname)) continue;
       if (url.protocol !== 'http:') throw Error('WSL 的本机 HTTPS 供应商需使用 Linux 可访问的地址');
       const port = Number(url.port || 80);
       if (!routes.has(port)) routes.set(port, await this.bridge(port));

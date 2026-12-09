@@ -560,16 +560,30 @@ class Router {
         if (client === 'diagnostics')
           throw diagnosticError(await responseFailure(response, { signal: controller.signal }));
         if (route.official) {
-          forwardingError = true;
-          res.writeHead(response.status, {
-            ...upstreamResponseHeaders(response.headers, secrets),
-            'content-type': response.headers.get('content-type') || 'application/octet-stream',
-            'x-ass-provider': 'official', 'x-ass-request-id': requestId,
-          });
-          const sample = await forwardErrorBody(response, chunk => write(res, chunk), secrets);
-          const summary = summarizeUpstreamError(sample, response.status, response.headers.get('content-type'), secrets);
+          const contentType = response.headers.get('content-type');
+          const beginForwarding = type => {
+            forwardingError = true;
+            res.writeHead(response.status, {
+              ...upstreamResponseHeaders(response.headers, secrets),
+              'content-type': type,
+              'x-ass-provider': 'official', 'x-ass-request-id': requestId,
+            });
+          };
+          // Preserve upstream errors with a body. Wait for the first 5xx byte
+          // so an empty response can carry a diagnostic instead of "Unknown error".
+          const upstreamType = contentType || 'application/octet-stream';
+          if (response.status < 500) beginForwarding(upstreamType);
+          const sample = await forwardErrorBody(response, chunk => {
+            if (!res.headersSent) beginForwarding(upstreamType);
+            return write(res, chunk);
+          }, secrets);
+          const summary = summarizeUpstreamError(sample, response.status, contentType, secrets);
           upstreamFailure = summary.diagnostic;
-          res.end();
+          if (!res.headersSent) {
+            beginForwarding('application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: { code: 'upstream_http_error',
+              message: `官方上游返回 HTTP ${response.status}，未提供错误正文。ASS 请求 ID ${requestId}` } }));
+          } else res.end();
           throw Object.assign(Error(summary.message), { status: response.status, code: 'upstream_http_error' });
         }
         const summary = upstreamError || summarizeUpstreamError(

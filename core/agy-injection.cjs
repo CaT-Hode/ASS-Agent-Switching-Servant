@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const path = require("node:path");
+const { clientBaseUrl, withLoopbackBypass } = require("./loopback.cjs");
 const { compactTokenLimit } = require("./context-budget.cjs");
 const { modelRef } = require("./client-policy.cjs");
 
@@ -275,7 +276,7 @@ function agyGatewayEnv({ port = 25819, localToken, wireProtocol = "genai" }) {
     throw Error("无效 Gateway 协议：" + wireProtocol);
   }
   return {
-    AGY_LLM_GATEWAY_URL: `http://127.0.0.1:${port}/clients/agy`,
+    AGY_LLM_GATEWAY_URL: clientBaseUrl("antigravity", port),
     AGY_LLM_GATEWAY_API_KEY: localToken,
     AGY_LLM_GATEWAY_WIRE_PROTOCOL: wireProtocol,
   };
@@ -292,7 +293,7 @@ function agyLaunch({
   if (!localToken || typeof localToken !== "string") {
     throw Error("缺少本机路由凭据");
   }
-  const base = `http://127.0.0.1:${port}/clients/agy`;
+  const base = clientBaseUrl("antigravity", port);
   const catalog = agyModelCatalog(providers, capabilities, defaultRef);
   if (!catalog.length) {
     throw Error("Antigravity 接入列表中没有可用的已启用模型；请先添加供应商并开启接入");
@@ -302,7 +303,7 @@ function agyLaunch({
   const defaultEntry = catalog[0];
   for (const item of catalog) {
     customModels[item.routeId] = {
-      modelName: `gemini-api://127.0.0.1:${port}/clients/agy/models/${item.routeId}`,
+      modelName: `${base.replace(/^http:/, "gemini-api:")}/models/${item.routeId}`,
       label: item.label,
       maxTokens: item.maxTokens,
       toolFormatterType: "TOOL_FORMATTER_TYPE_NONE",
@@ -372,7 +373,7 @@ function agyDesktopLaunch({
     wireProtocol,
   });
   const profileDir = path.join(dataDir, "antigravity-desktop-gateway");
-  const env = { ...(launchEnv || {}) };
+  const env = withLoopbackBypass(launchEnv);
   for (const key of Object.keys(env)) {
     if (/^(AGY_LLM_GATEWAY_|GEMINI_API_KEY$|GOOGLE_GEMINI_BASE_URL$|ELECTRON_RUN_AS_NODE$|NODE_TLS_REJECT_UNAUTHORIZED$)/i.test(key)) {
       delete env[key];

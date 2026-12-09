@@ -19,7 +19,7 @@ class CodexRecovery {
     if (envelope.version !== 1 || typeof envelope.encrypted !== 'string') throw Error('Codex 恢复检查点格式无效');
     const value = JSON.parse(this.crypto.decryptString(Buffer.from(envelope.encrypted, 'base64')));
     if (value.kind !== 'codex-attachment' || value.config !== this.config.file || value.catalog !== this.config.catalog ||
-        value.baseUrl !== this.config.baseUrl) throw Error('Codex 恢复检查点不属于当前目录');
+        !this.config.ownsBaseUrl(value.baseUrl)) throw Error('Codex 恢复检查点不属于当前目录');
     this.config.validateRecord(value.record);
     return value.record;
   }

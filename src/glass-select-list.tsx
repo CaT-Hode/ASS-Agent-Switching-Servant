@@ -15,9 +15,16 @@ export function GlassSelectList({ children, className = '' }: { children: ReactN
   useLayoutEffect(() => {
     const element = list.current
     if (!element) return
-    const observer = new ResizeObserver(() => syncScrollCues(element))
-    observer.observe(element)
-    return () => observer.disconnect()
+    const update = () => syncScrollCues(element)
+    const size = new ResizeObserver(update)
+    size.observe(element)
+    const popup = element.closest('[data-slot="select-content"]')
+    // Glass can change the scrollable area while revealing the list without resizing its box.
+    const lifecycle = new MutationObserver(update)
+    if (popup) lifecycle.observe(popup, {
+      attributeFilter: ['data-open', 'data-starting-style', 'data-glass-arriving'],
+    })
+    return () => { size.disconnect(); lifecycle.disconnect() }
   }, [])
   return <SelectList ref={list} className={`ass-select-scroll-list ${className}`} onScroll={event => syncScrollCues(event.currentTarget)}>
     <span aria-hidden="true" className="ass-select-scroll-cue ass-select-scroll-cue-above"><ChevronDown /></span>

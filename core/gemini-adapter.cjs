@@ -1,5 +1,5 @@
 const crypto = require("node:crypto");
-const { convertRequest, sseMessages } = require("./adapters.cjs");
+const { convertRequest, selectFunctionTools, sseMessages } = require("./adapters.cjs");
 const { withOutputLimit } = require("./output-tokens.cjs");
 
 const GRPC_STATUS = {
@@ -166,12 +166,12 @@ function geminiToResponses(body, model, effortOverride = null) {
     flushBuffer();
   }
 
-  const tools = [];
+  const declarations = [];
   for (const entry of body.tools || []) {
     const decls = entry?.functionDeclarations || entry?.function_declarations || [];
     for (const decl of decls) {
       if (!decl?.name) continue;
-      tools.push({
+      declarations.push({
         type: "function",
         name: decl.name,
         description: decl.description || "",
@@ -183,18 +183,24 @@ function geminiToResponses(body, model, effortOverride = null) {
   }
 
   const gen = body.generationConfig || body.generation_config || {};
-  const toolCfg = body.toolConfig?.functionCallingConfig || body.tool_config?.function_calling_config;
-  let toolChoice;
-  if (toolCfg?.mode) {
-    const mode = String(toolCfg.mode).toUpperCase();
-    const allowed = toolCfg.allowedFunctionNames || toolCfg.allowed_function_names;
-    if (mode === "NONE") toolChoice = "none";
-    else if (mode === "ANY") {
-      toolChoice = Array.isArray(allowed) && allowed.length === 1
-        ? { type: "function", name: allowed[0] }
-        : "required";
-    } else if (mode === "AUTO") toolChoice = "auto";
+  const toolConfig = body.toolConfig ?? body.tool_config;
+  const calling = toolConfig?.functionCallingConfig ?? toolConfig?.function_calling_config;
+  const mode = String(calling?.mode ?? "").toUpperCase();
+  const allowed = calling?.allowedFunctionNames ?? calling?.allowed_function_names;
+  let requestedChoice;
+  if (mode === "NONE") requestedChoice = "none";
+  else {
+    if (allowed != null && (!Array.isArray(allowed) || allowed.some(name => typeof name !== "string" || !name)))
+      throw Object.assign(Error("允许调用的 Gemini 函数名单无效"), { status: 400 });
+    if (allowed?.length) requestedChoice = {
+      type: "allowed_tools", mode: mode === "ANY" ? "required" : "auto",
+      tools: allowed.map(name => ({ type: "function", name })),
+    };
+    else if (mode === "ANY") requestedChoice = "required";
+    else if (mode === "AUTO" || mode === "VALIDATED") requestedChoice = "auto";
   }
+  const { tools, choice } = selectFunctionTools(declarations, requestedChoice);
+  const toolChoice = mode === "ANY" && allowed?.length === 1 ? { type: "function", name: allowed[0] } : choice;
 
   const effort = effortOverride || thinkingEffort(gen.thinkingConfig || gen.thinking_config, model);
   const responsesBody = {

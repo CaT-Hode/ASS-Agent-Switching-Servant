@@ -141,9 +141,8 @@ function portableRequest(body, rejectedTypes) {
   const instructions = available ? {} : { instructions: [body.instructions, notice].filter(Boolean).join('\n\n') };
   return { body: { ...body, tools, ...instructions, ...(reduced ? { tool_choice: choice } : {}) }, omittedTools };
 }
-function chatToolSelection(body) {
-  const tools = body.tools || [];
-  const choice = body.tool_choice;
+// Scope portable function declarations without rewriting historical calls.
+function selectFunctionTools(tools, choice) {
   if (choice === 'none') return { tools: [], choice };
   if (choice?.type === 'allowed_tools') {
     if (!Array.isArray(choice.tools) || !['auto', 'required'].includes(choice.mode))
@@ -156,7 +155,8 @@ function chatToolSelection(body) {
   }
   if (choice === 'required' && !tools.length)
     throw Object.assign(Error('没有可强制调用的工具'), { status: 400 });
-  if (choice && typeof choice === 'object' && !tools.some(tool => tool.type === 'function' && tool.name === choice.name))
+  if (choice && typeof choice === 'object' &&
+      (choice.type !== 'function' || !tools.some(tool => tool.type === 'function' && tool.name === choice.name)))
     throw Object.assign(Error('指定的工具未声明或此接入不支持'), { status: 400 });
   return { tools, choice };
 }
@@ -164,7 +164,7 @@ function convertRequest(body, model, protocol) {
   body = portableRequest(body).body;
   if (body.previous_response_id)
     throw new Error("跨协议请求需要完整历史，不支持 previous_response_id");
-  const selection = protocol === 'openai-chat' ? chatToolSelection(body) : { tools: body.tools || [], choice: body.tool_choice };
+  const selection = selectFunctionTools(body.tools || [], body.tool_choice);
   const tools = selection.tools.map((t) => {
     if (t.type !== "function")
       throw Object.assign(new Error(
@@ -198,11 +198,10 @@ function convertRequest(body, model, protocol) {
     // Effort is forwarded, never silently downshifted. Compatibility is determined by the upstream.
     if (body.reasoning?.effort)
       request.output_config = { effort: body.reasoning.effort };
-    if (body.tool_choice === "none") delete request.tools;
-    else if (body.tool_choice === "required")
+    if (selection.choice === "required")
       request.tool_choice = { type: "any" };
-    else if (body.tool_choice?.name)
-      request.tool_choice = { type: "tool", name: body.tool_choice.name };
+    else if (selection.choice?.name)
+      request.tool_choice = { type: "tool", name: selection.choice.name };
     if (body.parallel_tool_calls === false && request.tools?.length)
       request.tool_choice = { ...(request.tool_choice || { type: "auto" }), disable_parallel_tool_use: true };
   } else {
@@ -481,4 +480,4 @@ async function* nativeResponsesEvents(stream, signal) {
   }
   if (!ended) throw Error('上游流提前断开，未收到结束事件');
 }
-module.exports = { convertRequest, translateStream, sseMessages, anthropicLimited, nativeResponsesEvents, portableRequest, isNativeSearch };
+module.exports = { convertRequest, selectFunctionTools, translateStream, sseMessages, anthropicLimited, nativeResponsesEvents, portableRequest, isNativeSearch };

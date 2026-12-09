@@ -1,5 +1,5 @@
 const { randomUUID } = require("node:crypto");
-const { convertRequest, translateStream, sseMessages } = require("./adapters.cjs");
+const { convertRequest, selectFunctionTools, translateStream, sseMessages } = require("./adapters.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
 const unsupported = (type) => Object.assign(Error("此跨协议模型不支持 " + type + "，请选择 Messages 模型"), { status: 400 });
 const TOOL_SEARCH = 'ToolSearch';
@@ -62,20 +62,22 @@ function messagesRequest(body, model, protocol) {
     }
   }
   const choice = body.tool_choice;
-  const declared = body.tools || [];
+  const declared = choice?.type === 'none' ? [] : body.tools || [];
   // A deferred schema becomes active after a client search or a prior call.
   const clientSearch = declared.some(tool => tool.name === TOOL_SEARCH);
   if (choice?.type === 'tool') loaded.add(choice.name);
-  const tools = declared.flatMap(tool => {
+  const declarations = declared.flatMap(tool => {
     if ((tool.type && !/^custom(?:_\d+)?$/.test(tool.type)) || !tool.name) throw unsupported("服务端工具");
     if (clientSearch && tool.name !== TOOL_SEARCH && tool.defer_loading === true && !loaded.has(tool.name)) return [];
     return [{ type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema }];
   });
+  const requestedChoice = choice?.type === "tool" ? { type: "function", name: choice.name }
+    : choice?.type === "any" ? "required" : choice?.type;
+  const { tools, choice: toolChoice } = selectFunctionTools(declarations, requestedChoice);
   const request = { model: model.model, input, instructions: system.filter(Boolean).join("\n\n"), stream: true, store: false,
     max_output_tokens: Math.max(16, withOutputLimit(body, model, 'anthropic').max_tokens),
     ...(tools.length ? { tools } : {}),
-    ...(choice ? { tool_choice: choice.type === "tool" ? { type: "function", name: choice.name }
-      : choice.type === "any" ? "required" : choice.type } : {}),
+    ...(toolChoice ? { tool_choice: toolChoice } : {}),
     ...(body.output_config?.effort ? { reasoning: { effort: body.output_config.effort } } : {}),
   };
   if (choice?.disable_parallel_tool_use) request.parallel_tool_calls = false;

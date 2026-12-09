@@ -1,5 +1,5 @@
 const crypto = require("node:crypto");
-const { convertRequest, sseMessages } = require("./adapters.cjs");
+const { convertRequest, selectFunctionTools, sseMessages } = require("./adapters.cjs");
 const { withOutputLimit } = require("./output-tokens.cjs");
 
 function openaiError(status, message, code = "api_error") {
@@ -98,10 +98,10 @@ function chatToResponses(body, model, effortOverride = null) {
     input.push({ role: "user", content: parts });
   }
 
-  const tools = [];
+  const declarations = [];
   for (const tool of body.tools || []) {
     if (tool?.type === "function" && tool.function?.name) {
-      tools.push({
+      declarations.push({
         type: "function",
         name: tool.function.name,
         description: tool.function.description || "",
@@ -110,12 +110,20 @@ function chatToResponses(body, model, effortOverride = null) {
     }
   }
 
-  let toolChoice;
-  if (typeof body.tool_choice === "string") {
-    toolChoice = body.tool_choice;
-  } else if (body.tool_choice?.type === "function" && body.tool_choice.function?.name) {
-    toolChoice = { type: "function", name: body.tool_choice.function.name };
+  let choice = body.tool_choice;
+  if (choice?.type === "function") {
+    choice = { type: "function", name: choice.function?.name };
+  } else if (choice?.type === "allowed_tools") {
+    const allowed = choice.allowed_tools;
+    choice = {
+      type: "allowed_tools",
+      mode: allowed?.mode,
+      tools: Array.isArray(allowed?.tools)
+        ? allowed.tools.map(tool => ({ type: tool?.type, name: tool?.function?.name }))
+        : undefined,
+    };
   }
+  const { tools, choice: toolChoice } = selectFunctionTools(declarations, choice);
 
   const responsesBody = {
     model: model.model,

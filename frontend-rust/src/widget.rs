@@ -56,7 +56,14 @@ const SURFACE: &str = r#"<span class="widget-error" hidden>!</span>
   <div class="widget-heatmap" role="group" aria-label="今日 Token，二十四个小时时段"></div>
   <div class="widget-heat-tooltip" role="tooltip" id="heat-tooltip" hidden></div>
 </div>
-<div class="widget-quota-list"></div>"#;
+<div class="widget-quota-list"></div>
+<div class="widget-request-tooltip" role="tooltip" id="request-tooltip" hidden>
+  <strong></strong><span class="widget-tooltip-source"></span><span></span><span></span><span class="widget-tooltip-error"></span>
+</div>"#;
+const REQUEST: &str = r#"<i class="widget-row-material" aria-hidden="true"></i>
+<span class="widget-model"></span><span class="widget-provider"></span><span class="widget-harness"></span>
+<span class="widget-tps"><span></span><sup aria-hidden="true" hidden>*</sup></span>
+<span class="widget-cache"></span><span class="widget-duration"></span>"#;
 const MENU: &str = r#"<button type="button" role="menuitem">
 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
      stroke-linecap="round" aria-hidden="true" focusable="false" class="lucide lucide-x ass-icon">
@@ -273,6 +280,12 @@ fn metric(value: Option<f64>) -> String {
     value.map_or_else(|| EMPTY.into(), |number| number.to_string())
 }
 
+fn update_text(element: &Element, value: &str) {
+    if element.text_content().as_deref() != Some(value) {
+        element.set_text_content(Some(value));
+    }
+}
+
 impl Row {
     fn duration(&self) -> String {
         self.ms
@@ -296,7 +309,7 @@ impl Row {
         format!("{prefix}{number}/s")
     }
 
-    fn tooltip(&self, platform: &WidgetPlatform) -> String {
+    fn tooltip(&self, platform: &WidgetPlatform) -> [String; 5] {
         let kind = if self.tps.is_none() && self.end_to_end_tps.is_some() {
             "全程吞吐"
         } else if self.estimated {
@@ -313,25 +326,25 @@ impl Row {
             || EMPTY.into(),
             |value| format!("{}%", platform.fixed(value, 1)),
         );
-        let extra = self
-            .error
-            .as_ref()
-            .filter(|error| !error.is_empty())
-            .map_or_else(String::new, |error| format!("\n{error}"));
-        format!(
-            "{}\n{} · {}\n{} {}{} · {}\n输入 {} · 输出 {} · 缓存 {}{}",
-            self.raw_model,
-            self.provider,
-            platform.client_name(self.client.as_deref().unwrap_or_default()),
-            kind,
-            self.speed(platform),
-            sample,
-            self.duration(),
-            metric(self.input),
-            metric(self.output),
-            cache,
-            extra
-        )
+        [
+            self.raw_model.clone(),
+            format!(
+                "{} · {}",
+                self.provider,
+                platform.client_name(self.client.as_deref().unwrap_or_default())
+            ),
+            format!(
+                "{kind} {}{sample} · {}",
+                self.speed(platform),
+                self.duration()
+            ),
+            format!(
+                "输入 {} · 输出 {} · 缓存 {cache}",
+                metric(self.input),
+                metric(self.output)
+            ),
+            self.error.clone().unwrap_or_default(),
+        ]
     }
 
     fn render(&self, request: &HtmlElement, columns: &Columns, platform: &WidgetPlatform) {
@@ -362,43 +375,35 @@ impl Row {
             "aria-label",
             &format!("{}{harness_label} · {state}", self.model),
         );
-        let mut html = format!(
-            r#"<span class="widget-model">{}</span>"#,
-            escape(&self.model)
-        );
-        if columns.provider {
-            let _ = write!(
-                html,
-                r#"<span class="widget-provider">{}</span>"#,
-                escape(&self.provider)
-            );
-        }
-        if columns.harness {
-            let _ = write!(
-                html,
-                r#"<span class="widget-harness">{}</span>"#,
-                escape(&harness)
-            );
-        }
+        // Keep each cell in place while live metrics change underneath the pointer.
+        let cell = |selector, visible| {
+            let element = find(request, selector);
+            if element.hidden() == visible {
+                element.set_hidden(!visible);
+            }
+            element
+        };
+        update_text(&cell(".widget-model", true), &self.model);
+        update_text(&cell(".widget-provider", columns.provider), &self.provider);
+        update_text(&cell(".widget-harness", columns.harness), &harness);
+        let throughput = cell(".widget-tps", columns.throughput);
         if columns.throughput {
-            let speed = escape(&self.speed(platform));
-            let description = if self.tps.is_none() && self.end_to_end_tps.is_some() {
-                format!(r#" aria-label="全程吞吐 {speed}""#)
+            let speed = self.speed(platform);
+            if self.tps.is_none() && self.end_to_end_tps.is_some() {
+                attr(&throughput, "aria-label", &format!("全程吞吐 {speed}"));
             } else if self.short_sample {
-                format!(r#" aria-label="可见 TPS {speed}，短样本""#)
+                attr(
+                    &throughput,
+                    "aria-label",
+                    &format!("可见 TPS {speed}，短样本"),
+                );
             } else {
-                String::new()
-            };
-            let mark = if self.short_sample {
-                r#"<sup aria-hidden="true">*</sup>"#
-            } else {
-                ""
-            };
-            let _ = write!(
-                html,
-                r#"<span class="widget-tps"{description}>{speed}{mark}</span>"#
-            );
+                let _ = throughput.remove_attribute("aria-label");
+            }
+            update_text(&find(&throughput, "span"), &speed);
+            find(&throughput, "sup").set_hidden(!self.short_sample);
         }
+        let cache = cell(".widget-cache", columns.cache);
         if columns.cache {
             let value = self
                 .cache
@@ -406,27 +411,13 @@ impl Row {
             let percent = self
                 .cache
                 .map_or_else(|| EMPTY.into(), |number| format!("{}%", number.round()));
-            let _ = write!(
-                html,
-                r#"<span class="widget-cache" aria-label="缓存命中率 {value}">{percent}</span>"#
-            );
+            attr(&cache, "aria-label", &format!("缓存命中率 {value}"));
+            update_text(&cache, &percent);
         }
-        if columns.duration {
-            let _ = write!(
-                html,
-                r#"<span class="widget-duration">{}</span>"#,
-                self.duration()
-            );
-        }
-        while let Some(cell) = request
-            .last_element_child()
-            .filter(|element| element.tag_name() == "SPAN")
-        {
-            cell.remove();
-        }
-        request
-            .insert_adjacent_html("beforeend", &html)
-            .expect("render widget row cells");
+        update_text(
+            &cell(".widget-duration", columns.duration),
+            &self.duration(),
+        );
     }
 }
 
@@ -487,6 +478,7 @@ struct Surface {
     footer: HtmlElement,
     heatmap: HtmlElement,
     heat_tooltip: HtmlElement,
+    request_tooltip: HtmlElement,
     usage: HtmlElement,
     quotas: HtmlElement,
     heat: Vec<(HeatCell, HtmlElement)>,
@@ -494,6 +486,7 @@ struct Surface {
     quota_bars: Vec<QuotaBar>,
     summary: Option<Summary>,
     hovered_hour: Option<u8>,
+    hovered_request: Option<String>,
     menu: Option<Menu>,
     rows: Vec<RowView>,
     settings: Option<Settings>,
@@ -538,6 +531,7 @@ impl Surface {
             footer: find(&panel, ".widget-footer"),
             heatmap: find(&panel, ".widget-heatmap"),
             heat_tooltip: find(&panel, ".widget-heat-tooltip"),
+            request_tooltip: find(&panel, ".widget-request-tooltip"),
             usage: find(&panel, ".widget-usage"),
             quotas: find(&panel, ".widget-quota-list"),
             heat: Vec::new(),
@@ -545,6 +539,7 @@ impl Surface {
             quota_bars: Vec::new(),
             summary: None,
             hovered_hour: None,
+            hovered_request: None,
             menu: None,
             rows: Vec::new(),
             settings: None,
@@ -666,7 +661,7 @@ impl Surface {
             };
             let slot = create(&self.doc, "div", "widget-row-slot");
             let request = create(&self.doc, "div", "widget-request");
-            request.set_inner_html(r#"<i class="widget-row-material" aria-hidden="true"></i>"#);
+            request.set_inner_html(REQUEST);
             attr(&request, "data-request-id", &row.id);
             row.render(&request, columns, &self.platform);
             add(&slot, &request);
@@ -805,6 +800,66 @@ impl Surface {
         let compact = |value| escape(&self.platform.compact(value));
         self.heat_tooltip.set_inner_html(&format!("<span>{hour:02}:00–{:02}:00</span><strong>{} <small>token</small></strong><span>↓ {}　↑ {}</span>",
             hour + 1, compact(cell.tokens), compact(cell.input), compact(cell.output)));
+    }
+
+    fn set_request_hover(&mut self, id: Option<String>) {
+        if self.hovered_request == id {
+            return;
+        }
+        for view in &self.rows {
+            if Some(&view.row.id) == self.hovered_request.as_ref() {
+                let _ = view.request.remove_attribute("aria-describedby");
+            } else if Some(&view.row.id) == id.as_ref() {
+                attr(&view.request, "aria-describedby", "request-tooltip");
+            }
+        }
+        self.hovered_request = id;
+        self.update_request_tooltip();
+    }
+
+    fn update_request_tooltip(&mut self) {
+        let Some(id) = &self.hovered_request else {
+            if !self.request_tooltip.hidden() {
+                self.request_tooltip.set_hidden(true);
+            }
+            return;
+        };
+        let Some(view) = self
+            .rows
+            .iter()
+            .find(|view| &view.row.id == id && !view.exiting)
+        else {
+            self.set_request_hover(None);
+            return;
+        };
+        let tooltip = &self.request_tooltip;
+        let mut field = tooltip.first_element_child();
+        for value in view.row.tooltip(&self.platform) {
+            let element = field.expect("request tooltip field");
+            update_text(&element, &value);
+            field = element.next_element_sibling();
+        }
+        if tooltip.hidden() {
+            tooltip.set_hidden(false);
+        }
+        let panel_height = f64::from(self.panel.client_height());
+        toggle(tooltip, "data-compact", panel_height < 82.);
+        let height = f64::from(tooltip.offset_height());
+        let row_top = f64::from(self.list.offset_top() + view.slot.offset_top())
+            - view.index as f64 * self.row_height;
+        let below = row_top + self.row_height + 3.;
+        let above = row_top - height - 3.;
+        let bottom_limit = (panel_height - height - 2.).max(0.);
+        let top = if below <= bottom_limit || row_top < panel_height - below {
+            below
+        } else {
+            above
+        };
+        style(
+            tooltip,
+            "top",
+            &format!("{}px", top.clamp(0., bottom_limit)),
+        );
     }
 
     fn set_usage(&mut self, summary: Option<Summary>) {
@@ -947,11 +1002,13 @@ impl Surface {
             self.set_usage(frame.usage_summary);
         }
         self.set_quotas(frame.quota_bars);
+        self.update_request_tooltip();
     }
 
     fn open_menu(&mut self, x: f64, y: f64, origin: Option<HtmlElement>) {
         self.close_menu(false);
         self.set_hover(None);
+        self.set_request_hover(None);
         let menu = create(&self.doc, "div", "ass-menu-panel widget-context-menu");
         menu.set_inner_html(MENU);
         attr(&menu, "popover", "manual");
@@ -1030,6 +1087,9 @@ impl Surface {
             return;
         }
         self.dragging = dragging;
+        if dragging {
+            self.set_request_hover(None);
+        }
         self.platform.drag(dragging);
     }
 }
@@ -1133,15 +1193,20 @@ impl RustWidgetSurface {
         let heatmap = state.heatmap.unchecked_ref();
         let attach = |target: &EventTarget, name, action| listen(&surface, target, name, action);
         listeners.push(attach(panel, "pointerover", |state, event| {
-            let Some(id) = matching_element(&event, ".widget-request")
-                .and_then(|element| element.get_attribute("data-request-id"))
-            else {
-                return;
-            };
-            if let Some(view) = state.rows.iter().find(|view| view.row.id == id) {
-                view.request.set_title(&view.row.tooltip(&state.platform));
+            if !state.dragging && state.menu.is_none() {
+                let id = matching_element(&event, ".widget-request")
+                    .and_then(|element| element.get_attribute("data-request-id"));
+                state.set_request_hover(id);
             }
         }));
+        listeners.push(attach(panel, "pointerleave", |state, _| {
+            state.set_request_hover(None)
+        }));
+        listeners.push(attach(
+            state.window.unchecked_ref(),
+            "resize",
+            |state, _| state.update_request_tooltip(),
+        ));
         listeners.push(attach(heatmap, "pointerover", hover_heat));
         listeners.push(attach(heatmap, "focusin", hover_heat));
         listeners.push(attach(heatmap, "focusout", |state, _| {

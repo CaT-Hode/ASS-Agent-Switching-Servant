@@ -24,6 +24,43 @@
   background: #31313b46; transition: background-color 260ms ease; }
 .widget-row-material::after { content: ""; position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .widget-request > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color 240ms ease; }
+.widget-request-tooltip {
+  position: absolute;
+  z-index: 4;
+  inset-inline: min(12px, 5%);
+  max-inline-size: 330px;
+  max-block-size: 100%;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 6px 10px;
+  overflow: hidden;
+  pointer-events: none;
+  border: 1px solid light-dark(#ffffffbd, #ece7ff36);
+  border-radius: 12px;
+  corner-shape: superellipse(2);
+  background: linear-gradient(155deg, light-dark(#ffffff7a, #e7daff19), transparent 70%),
+    light-dark(#f0f6fce0, #201b2cde);
+  backdrop-filter: var(--ass-menu-material);
+  box-shadow: inset 0 1px 0 light-dark(#fffc, #fff2), 0 4px 14px light-dark(#19365c25, #0006);
+  color: light-dark(#23374a, #f0edf6);
+  font: 10.5px/14px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.widget-request-tooltip > * { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.widget-request-tooltip strong { font-weight: 660; }
+.widget-tooltip-source { color: light-dark(#485e72, #d4c9e2); }
+.widget-request-tooltip > span:not(.widget-tooltip-source) { grid-column: 1 / -1; }
+.widget-tooltip-error { color: light-dark(#983448, #ffc4cf); }
+.widget-tooltip-error:empty { display: none; }
+.widget-request-tooltip[data-compact] {
+  grid-template-columns: minmax(0, 1fr) fit-content(48%);
+  column-gap: 8px;
+  padding-block: 1px;
+  border-radius: 9px;
+  line-height: 10.5px;
+}
+.widget-request-tooltip[data-compact] .widget-tooltip-source { text-align: right; }
 .widget-request[data-phase="waiting"] .widget-row-material { background: #9274473a; }
 .widget-request[data-phase="waiting"] .widget-row-material::after {
   background: radial-gradient(85% 120% at 50% 50%, #f5d29230, transparent 74%);
@@ -171,4 +208,8 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .widget-panel, .widget-panel[data-theme="light"] { background: Canvas; color: CanvasText; }
   .widget-request > span, .widget-quota-caption { color: CanvasText !important; text-shadow: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .widget-request-tooltip { background: Canvas; color: CanvasText; border-color: CanvasText; backdrop-filter: none; }
+  .widget-request-tooltip > span { color: inherit; }
 }

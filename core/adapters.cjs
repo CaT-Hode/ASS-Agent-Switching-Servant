@@ -141,11 +141,31 @@ function portableRequest(body, rejectedTypes) {
   const instructions = available ? {} : { instructions: [body.instructions, notice].filter(Boolean).join('\n\n') };
   return { body: { ...body, tools, ...instructions, ...(reduced ? { tool_choice: choice } : {}) }, omittedTools };
 }
+function chatToolSelection(body) {
+  const tools = body.tools || [];
+  const choice = body.tool_choice;
+  if (choice === 'none') return { tools: [], choice };
+  if (choice?.type === 'allowed_tools') {
+    if (!Array.isArray(choice.tools) || !['auto', 'required'].includes(choice.mode))
+      throw Object.assign(Error('允许调用的工具列表或模式无效'), { status: 400 });
+    const names = new Set(choice.tools.filter(tool => tool?.type === 'function').map(tool => tool.name));
+    const selected = tools.filter(tool => tool.type === 'function' && names.has(tool.name));
+    if (choice.mode === 'required' && !selected.length)
+      throw Object.assign(Error('没有可强制调用的工具'), { status: 400 });
+    return { tools: selected, choice: selected.length ? choice.mode : 'none' };
+  }
+  if (choice === 'required' && !tools.length)
+    throw Object.assign(Error('没有可强制调用的工具'), { status: 400 });
+  if (choice && typeof choice === 'object' && !tools.some(tool => tool.type === 'function' && tool.name === choice.name))
+    throw Object.assign(Error('指定的工具未声明或此接入不支持'), { status: 400 });
+  return { tools, choice };
+}
 function convertRequest(body, model, protocol) {
   body = portableRequest(body).body;
   if (body.previous_response_id)
     throw new Error("跨协议请求需要完整历史，不支持 previous_response_id");
-  const tools = (body.tools || []).map((t) => {
+  const selection = protocol === 'openai-chat' ? chatToolSelection(body) : { tools: body.tools || [], choice: body.tool_choice };
+  const tools = selection.tools.map((t) => {
     if (t.type !== "function")
       throw Object.assign(new Error(
         `该协议不支持 ${t.type} 工具，请关闭原生工具或改用 Responses 模型`,
@@ -191,11 +211,11 @@ function convertRequest(body, model, protocol) {
     if (body.reasoning?.effort)
       request.reasoning_effort = body.reasoning.effort;
     if (body.max_output_tokens) request.max_tokens = body.max_output_tokens;
-    if (body.tool_choice)
+    if (selection.choice)
       request.tool_choice =
-        typeof body.tool_choice === "string"
-          ? body.tool_choice
-          : { type: "function", function: { name: body.tool_choice.name } };
+        typeof selection.choice === "string"
+          ? selection.choice
+          : { type: "function", function: { name: selection.choice.name } };
   }
   const format = body.text?.format;
   if (format?.type === 'json_schema') {

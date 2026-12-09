@@ -2,6 +2,7 @@ const { randomUUID } = require("node:crypto");
 const { convertRequest, translateStream, sseMessages } = require("./adapters.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
 const unsupported = (type) => Object.assign(Error("此跨协议模型不支持 " + type + "，请选择 Messages 模型"), { status: 400 });
+const TOOL_SEARCH = 'ToolSearch';
 function normalizeMessages(body) {
   if (!body.messages?.some(m => ["system", "developer"].includes(m.role))) return body;
   const blocks = value => typeof value === "string" ? (value ? [{ type: "text", text: value }] : []) : value || [];
@@ -14,18 +15,34 @@ function contentText(content) {
   if (!Array.isArray(content)) throw unsupported("内容格式");
   return content.map((c) => { if (c.type !== "text") throw unsupported(c.type); return c.text || ""; }).join("\n");
 }
+function toolResultText(block, searchCalls, loaded) {
+  const content = block.content || '';
+  if (!searchCalls.has(block.tool_use_id) || !Array.isArray(content)) return contentText(content);
+  const names = new Set(), text = [];
+  for (const item of content) {
+    if (item.type !== 'tool_reference') text.push(item);
+    else if (typeof item.tool_name !== 'string' || !item.tool_name) throw unsupported('无效的 tool_reference');
+    else if (!block.is_error) names.add(item.tool_name);
+  }
+  for (const name of names) loaded.add(name);
+  return [contentText(text), names.size ? JSON.stringify({ tools: [...names] }) : ''].filter(Boolean).join('\n');
+}
 function messagesRequest(body, model, protocol) {
   if (body.stop_sequences != null && (!Array.isArray(body.stop_sequences) || body.stop_sequences.some(s => typeof s !== 'string' || !s)))
     throw Object.assign(Error('stop_sequences 必须是非空字符串数组'), { status: 400 });
   const input = [];
   const system = [contentText(body.system || "")];
+  const searchCalls = new Set(), loaded = new Set();
   for (const message of body.messages || []) {
     // Current CC gateways may send a system turn in addition to top-level
     // system. Preserve it as instructions instead of rejecting the whole turn.
     if (["system", "developer"].includes(message.role)) { system.push(contentText(message.content)); continue; }
     if (!["user", "assistant"].includes(message.role)) throw unsupported("消息角色");
-    const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-    for (const block of blocks || []) {
+    let blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content || [];
+    // Chat tool results must follow the assistant calls before any user text.
+    if (message.role === 'user' && blocks.some(block => block.type === 'tool_result'))
+      blocks = [...blocks.filter(block => block.type === 'tool_result'), ...blocks.filter(block => block.type !== 'tool_result')];
+    for (const block of blocks) {
       if (block.type === "text") input.push({ role: message.role, content: block.text });
       else if (block.type === "image" && block.source) {
         const source = block.source;
@@ -34,17 +51,26 @@ function messagesRequest(body, model, protocol) {
         if (!image) throw unsupported("image");
         input.push({ role: message.role, content: [{ type: "input_image", image_url: image }] });
       }
-      else if (block.type === "tool_use") input.push({ type: "function_call", call_id: block.id, name: block.name, arguments: JSON.stringify(block.input || {}) });
+      else if (block.type === "tool_use") {
+        if (message.role === 'assistant' && block.name === TOOL_SEARCH) searchCalls.add(block.id);
+        else loaded.add(block.name);
+        input.push({ type: "function_call", call_id: block.id, name: block.name, arguments: JSON.stringify(block.input || {}) });
+      }
       else if (block.type === "tool_result") input.push({ type: "function_call_output", call_id: block.tool_use_id,
-        output: (block.is_error ? "Tool error: " : "") + contentText(block.content || "") });
+        output: (block.is_error ? "Tool error: " : "") + toolResultText(block, searchCalls, loaded) });
       else if (!["thinking", "redacted_thinking"].includes(block.type)) throw unsupported(block.type);
     }
   }
-  const tools = (body.tools || []).map((tool) => {
-    if ((tool.type && !/^custom(?:_\d+)?$/.test(tool.type)) || !tool.name) throw unsupported("服务端工具");
-    return { type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema };
-  });
   const choice = body.tool_choice;
+  const declared = body.tools || [];
+  // A deferred schema becomes active after a client search or a prior call.
+  const clientSearch = declared.some(tool => tool.name === TOOL_SEARCH);
+  if (choice?.type === 'tool') loaded.add(choice.name);
+  const tools = declared.flatMap(tool => {
+    if ((tool.type && !/^custom(?:_\d+)?$/.test(tool.type)) || !tool.name) throw unsupported("服务端工具");
+    if (clientSearch && tool.name !== TOOL_SEARCH && tool.defer_loading === true && !loaded.has(tool.name)) return [];
+    return [{ type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema }];
+  });
   const request = { model: model.model, input, instructions: system.filter(Boolean).join("\n\n"), stream: true, store: false,
     max_output_tokens: Math.max(16, withOutputLimit(body, model, 'anthropic').max_tokens),
     ...(tools.length ? { tools } : {}),

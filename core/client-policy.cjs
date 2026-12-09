@@ -50,6 +50,7 @@ function modelIssue(harness, provider, model) {
 function injectionCatalog(harness, providers, settings = {}) {
   const excluded = new Set(settings.excluded || []);
   const excludedProviders = new Set(settings.excludedProviders || []);
+  const toolSearchModels = new Set(settings.codexToolSearchModels);
   return providers.flatMap((p) => p.models.map((m) => {
     const ref = modelRef(p.id, m.model), issue = modelIssue(harness, p, m);
     return { ref, providerId: p.id, providerName: p.name, model: m.model,
@@ -60,6 +61,7 @@ function injectionCatalog(harness, providers, settings = {}) {
       ...(harness === "codex" && m.wireApi !== "openai-responses" ? { adapter: "Responses 转换接入" } : {}),
       ...(harness === "antigravity" ? { adapter: "Gemini 协议转换接入" } : {}),
       ...(harness === 'codex' ? { codexToolMode: settings.codexToolModes?.[ref] || 'auto' } : {}),
+      ...(harness === 'codex' && m.wireApi === 'openai-chat' ? { codexToolSearch: toolSearchModels.has(ref) } : {}),
       ...(harness === 'dsh' && m.efforts?.includes('ultra') ? { adapter: 'DSH 原生档位：low / medium / high / xhigh / max；不传递 ultra' } : {}),
       included: !issue && !excludedProviders.has(p.id) && !excluded.has(ref) };
   }));

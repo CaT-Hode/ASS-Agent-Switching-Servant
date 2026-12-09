@@ -79,7 +79,7 @@ const SPECS = [
 ];
 const validModelProtocols = (protocols) => protocols && typeof protocols === 'object' && !Array.isArray(protocols) &&
   Object.keys(protocols).length <= 5000 && Object.entries(protocols).every(([ref, protocol]) => validToolRef(ref) && PROTOCOLS.includes(protocol));
-const validModelExclusions = refs => Array.isArray(refs) && refs.length <= 5000 && refs.every(validToolRef);
+const validModelRefs = refs => Array.isArray(refs) && refs.length <= 5000 && refs.every(validToolRef);
 const json = (file) => {
   try {
     if (!fs.existsSync(file)) return {};
@@ -97,9 +97,10 @@ const json = (file) => {
       if (Object.values(value[key] || {}).some((v) => !strings(v))) throw Error();
     for (const [harness, config] of Object.entries(value.injections || {}))
       if (!object(config) || !strings(config.excludedProviders || config.excluded || []) ||
-          (value.schemaVersion === 3 && config.excluded !== undefined && !validModelExclusions(config.excluded)) ||
+          (value.schemaVersion === 3 && config.excluded !== undefined && !validModelRefs(config.excluded)) ||
           (config.predictionCompatibility !== undefined && (harness !== 'codex' || typeof config.predictionCompatibility !== 'boolean')) ||
           (config.codexToolModes !== undefined && (harness !== 'codex' || !validToolModes(config.codexToolModes))) ||
+          (config.codexToolSearchModels !== undefined && (harness !== 'codex' || !validModelRefs(config.codexToolSearchModels))) ||
           (config.modelProtocols !== undefined && !validModelProtocols(config.modelProtocols)) ||
           (config.autoModeModel !== undefined && config.autoModeModel !== null && (harness !== 'claude' || !validToolRef(config.autoModeModel))) ||
           (config.defaultModel !== undefined && config.defaultModel !== null && typeof config.defaultModel !== "string")) throw Error();
@@ -853,9 +854,8 @@ class HarnessManager {
   effectiveProviders(harness) {
     return memoRead(this, ["effectiveProviders", harness], () => this.readEffectiveProviders(harness));
   }
-  readEffectiveProviders(harness) {
+  readEffectiveProviders(harness, overrides = this.state.injections[harness]?.modelProtocols) {
     const providers = this.options.protocols?.providers(harness) || this.getState().providers;
-    const overrides = this.state.injections[harness]?.modelProtocols;
     if (!overrides) return providers;
     return providers.map(p => ({ ...p, models: p.models.map(m => {
       const protocol = overrides[modelRef(p.id, m.model)];
@@ -864,7 +864,7 @@ class HarnessManager {
   }
   setInjection(harness, changes) {
     if (this.spec(harness).injectionUnsupported) throw Error("此客户端尚未支持供应商接入");
-    if (!changes || typeof changes !== "object" || Array.isArray(changes) || Object.keys(changes).some((k) => !["excludedProviders", "defaultModel", 'autoModeModel', 'predictionCompatibility', 'codexToolMode', 'modelProtocol', 'modelSelection'].includes(k)))
+    if (!changes || typeof changes !== "object" || Array.isArray(changes) || Object.keys(changes).some((k) => !["excludedProviders", "defaultModel", 'autoModeModel', 'predictionCompatibility', 'codexToolMode', 'codexToolSearch', 'modelProtocol', 'modelSelection'].includes(k)))
       throw Error("无效的接入设置");
     if (Object.hasOwn(changes, 'predictionCompatibility') && (harness !== 'codex' || typeof changes.predictionCompatibility !== 'boolean'))
       throw Error('提示词预测兼容设置无效');
@@ -879,12 +879,12 @@ class HarnessManager {
           !this.getState().providers.some(p => p.models.some(m => modelRef(p.id, m.model) === changes[key])))))
         throw Error(key === 'autoModeModel' ? 'Auto Mode 审查模型引用无效' : '默认模型引用无效');
     }
-    const { codexToolMode, modelProtocol, modelSelection, ...settings } = changes;
+    const { codexToolMode, codexToolSearch, modelProtocol, modelSelection, ...settings } = changes;
     const next = { ...this.state.injections[harness], ...settings };
     if (Object.hasOwn(changes, 'modelSelection')) {
       if (!modelSelection || typeof modelSelection !== 'object' || Array.isArray(modelSelection) ||
           Object.keys(modelSelection).some(key => !['refs', 'included'].includes(key)) ||
-          typeof modelSelection.included !== 'boolean' || !validModelExclusions(modelSelection.refs) ||
+          typeof modelSelection.included !== 'boolean' || !validModelRefs(modelSelection.refs) ||
           !modelSelection.refs.length) throw Error('模型接入选择无效');
       const known = new Set(this.getState().providers.flatMap(p => p.models.map(m => modelRef(p.id, m.model))));
       if (modelSelection.refs.some(ref => !known.has(ref))) throw Error('模型列表已变化，请刷新后重新选择');
@@ -922,6 +922,21 @@ class HarnessManager {
       if (!validToolModes(modes)) throw Error('Codex 工具兼容设置超过上限或包含无效值');
       if (Object.keys(modes).length) next.codexToolModes = modes;
       else delete next.codexToolModes;
+    }
+    if (Object.hasOwn(changes, 'codexToolSearch')) {
+      const { ref, enabled } = codexToolSearch || {};
+      if (harness !== 'codex' || !codexToolSearch || typeof codexToolSearch !== 'object' || Array.isArray(codexToolSearch) ||
+          Object.keys(codexToolSearch).some(key => !['ref', 'enabled'].includes(key)) ||
+          !validToolRef(ref) || typeof enabled !== 'boolean' ||
+          !this.readEffectiveProviders(harness, next.modelProtocols || {}).some(p => p.models.some(m =>
+            modelRef(p.id, m.model) === ref && (!enabled || m.wireApi === 'openai-chat'))))
+        throw Error('Codex 按需工具发现仅支持已配置的 Chat Completions 模型');
+      const refs = new Set(next.codexToolSearchModels);
+      if (enabled) refs.add(ref);
+      else refs.delete(ref);
+      if (refs.size > 5000) throw Error('按需工具发现的模型数量超过上限');
+      if (refs.size) next.codexToolSearchModels = [...refs];
+      else delete next.codexToolSearchModels;
     }
     if (!Array.isArray(next.excludedProviders) || next.excludedProviders.length > 5000 ||
         next.excludedProviders.some((r) => typeof r !== "string" || !r || r.length > 250 || /[\x00-\x1f]/.test(r)))
@@ -972,7 +987,9 @@ class HarnessManager {
     const nextRef = nextName ? modelRef(providerId, nextName) : null;
     for (const settings of Object.values(this.state.injections)) {
       for (const key of ['defaultModel', 'autoModeModel']) if (settings[key] === previousRef) settings[key] = nextRef;
-      if (settings.excluded) settings.excluded = settings.excluded.flatMap((ref) => ref !== previousRef ? [ref] : nextRef ? [nextRef] : []);
+      for (const key of ['excluded', 'codexToolSearchModels'])
+        if (settings[key]) settings[key] = settings[key].flatMap(ref => ref !== previousRef ? [ref] : nextRef ? [nextRef] : []);
+      if (!settings.codexToolSearchModels?.length) delete settings.codexToolSearchModels;
       for (const key of ['codexToolModes', 'modelProtocols']) {
         if (!settings[key] || !Object.hasOwn(settings[key], previousRef)) continue;
         const value = settings[key][previousRef];
@@ -1245,7 +1262,8 @@ class HarnessManager {
   modelPlan(harness, ref, token = "") {
     this.assertManaged(harness);
     if (!this.options.isConnected?.(harness)) throw Error("请先开启此客户端的模型接入");
-    const candidate = this.injection(harness).models.find((m) => m.ref === ref);
+    const injection = this.injection(harness);
+    const candidate = injection.models.find((m) => m.ref === ref);
     const row = candidate?.included ? candidate : null;
     if (!row) throw Error(candidate?.issue && harness === 'dsh' ? 'DSH 原生思维强度配置不可用：' + candidate.issue : '请选择已纳入接入的兼容模型');
     const p = this.effectiveProviders(harness).find((p) => p.id === row.providerId);
@@ -1289,13 +1307,14 @@ class HarnessManager {
     if (applied?.accountless) token = applied.localToken;
     const id = crypto.createHash("sha256").update("model\0" + ref).digest("hex").slice(0, 24);
     const dir = this.root(harness, id);
-    const catalog = harness === 'codex' ?
+    let catalog = null;
+    if (harness === 'codex') {
+      const providers = applied?.providers || this.effectiveProviders(harness).map(provider => ({ ...provider,
+        models: provider.models.filter(model => injection.models.some(row => row.included && row.ref === modelRef(provider.id, model.model))),
+      }));
       // An API-only model window must not advertise subscription models: its
       // local route token is not a ChatGPT credential and must never fall back.
-      makeCatalog([], this.effectiveProviders(harness).map((provider) => ({ ...provider,
-        models: provider.models.filter((model) => this.injection(harness).models.some((row) => row.included && row.ref === modelRef(provider.id, model.model))),
-      })), {}) : null;
-    if (catalog) {
+      catalog = makeCatalog([], providers, {});
       // makeCatalog supplies an official template when its source cache is
       // empty; retain that only as a template, never as an API-window choice.
       catalog.models = catalog.models.filter((m) => m.slug.includes("::"));

@@ -632,8 +632,12 @@
 .wsl-distro { display: grid; gap: 5px; flex: 1; font-size: 11px; color: var(--muted); }
 .wsl-sync p { margin: 12px 0 5px; font-size: 12px; }
 .wsl-sync code { display: block; overflow-wrap: anywhere; font-size: 11px; }
-.wsl-provider-choice { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--muted); font-size: 11px; }
-.wsl-checkbox { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.wsl-checkbox { display: flex; flex: none; }
+.wsl-checkbox > div { gap: 0; }
+.wsl-provider-choice { color: var(--muted); font-size: 11px; }
+.wsl-provider-choice > div { align-items: center; gap: 8px; }
+/* Align the painted glass cap while keeping the checkbox hit area centered. */
+.wsl-provider-choice canvas { translate: 0 -2px; }
 .wsl-provider-list { margin: 10px 0 0; padding: 0 14px; list-style: none; border: 1px solid var(--border); border-radius: 9px; }
 .wsl-provider-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
 .wsl-provider-list li + li { border-top: 1px solid var(--border); }

@@ -5,6 +5,7 @@ import { providerBrand } from "./provider-brand.mjs";
 import { ActionMenu } from "./menus.jsx";
 import { GlassFormSelect } from "./glass-form-select.jsx";
 import { DialogButton } from "./editors.jsx";
+import { WslSyncCheckbox } from "./wsl-sync.jsx";
 const api = window.ass;
 const protocols = { "openai-chat": "Chat Completions", "openai-responses": "Responses", anthropic: "Anthropic Messages" };
 
@@ -201,16 +202,9 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
               <ChevronRight className="provider-disclosure" size={16} aria-hidden="true" />
             </button>
             <div className="client-provider-actions">
-              {wsl?.binary && <label className="wsl-provider-choice" title={wslHint}>
-                <span aria-hidden="true">WSL</span>
-                <input type="checkbox" className="wsl-checkbox" aria-label={providerName + ' WSL 同步'}
-                  aria-description={wslHint} checked={wslChecked}
-                  disabled={!!busy || state.connections.busy || state.wslSync.busy || !wsl.enabled}
-                  onChange={event => {
-                    const enabled = event.currentTarget.checked;
-                    act('wsl-configure', () => api.call('wsl-configure', client.id, { providerId: id, enabled }));
-                  }} />
-              </label>}
+              {wsl?.binary && <WslSyncCheckbox clientId={client.id} providerId={id} label={providerName + ' WSL 同步'}
+                hint={wslHint} checked={wslChecked} disabled={!!busy || state.connections.busy || state.wslSync.busy || !wsl.enabled}
+                act={act} />}
               {checked && open && <ActionMenu label={`${providerName} 批量操作`} compact fillFromCss disabled={disabled} items={[
                   { label: filtered ? "纳入筛选结果" : "纳入全部模型", disabled: !toInclude.length,
                     action: () => setIncluded(toInclude, true) },
@@ -260,6 +254,16 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
                   options={[{ value: 'auto', label: '自动识别' }, { value: 'compatible', label: '兼容模式' }, { value: 'native', label: '原生格式' }]}
                   onValueChange={mode => act('codex-tool-mode', () => api.call('client-injection', 'codex', {
                     codexToolMode: { ref: m.ref, mode },
+                  }))} />
+              </div>}
+              {client.id === 'codex' && m.protocol === 'openai-chat' && <div className="codex-tool-mode">
+                <span>按需工具发现</span>
+                <GlassFormSelect label={`${m.providerName} / ${m.name || m.model} 按需工具发现`} fillFromCss
+                  value={m.codexToolSearch ? 'enabled' : 'disabled'} disabled={!!busy || state.connections.busy}
+                  title="仅对支持工具调用的 Chat Completions 接入启用，同步接入后生效"
+                  options={[{ value: 'disabled', label: '关闭' }, { value: 'enabled', label: '启用（实验）' }]}
+                  onValueChange={value => act('codex-tool-search', () => api.call('client-injection', 'codex', {
+                    codexToolSearch: { ref: m.ref, enabled: value === 'enabled' },
                   }))} />
               </div>}
               </div>

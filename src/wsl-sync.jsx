@@ -1,9 +1,28 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { RefreshCw } from './icons.jsx';
 import { GlassFormSelect } from './glass-form-select.jsx';
+import { GlassCheckbox } from './glass-checkbox.jsx';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './vendor/liquid-glass/glass-button-group';
 import './liquid-glass.css';
 const api = window.ass;
+
+export function WslSyncCheckbox({ clientId, providerId, label, hint, checked, disabled, act }) {
+  const [pending, setPending] = useState(null);
+
+  async function configure(enabled) {
+    setPending(enabled);
+    try {
+      await act('wsl-configure', () => api.call('wsl-configure', clientId, { providerId, enabled }));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return <GlassCheckbox className={hint ? 'wsl-checkbox wsl-provider-choice' : 'wsl-checkbox'} title={hint}
+    label={<><span className="sr-only">{label}{hint && `。${hint}`}</span>{hint && <span aria-hidden="true">WSL</span>}</>}
+    checked={pending ?? checked} disabled={disabled} onChange={configure} />;
+}
+
 export function WslSyncControl({ client, state, act, busy }) {
   const wsl = state.wslSync, item = wsl?.clients[client.id];
   if (!item) return null;
@@ -13,11 +32,8 @@ export function WslSyncControl({ client, state, act, busy }) {
     <header><div><strong>WSL 自动同步</strong><small>{client.wslOnly
       ? '将 ASS 中可用的供应商模型同步到 WSL 内的 ' + client.name + '。'
       : '继承 Windows 已应用的模型和路由，保留 WSL 会话与其他设置。'}</small></div>
-      <input type="checkbox" className="wsl-checkbox" aria-label={client.name + ' WSL 自动同步'}
-        checked={item.enabled} disabled={working} onChange={event => {
-          const enabled = event.currentTarget.checked;
-          act('wsl-configure', () => api.call('wsl-configure', client.id, { enabled }));
-        }} />
+      <WslSyncCheckbox clientId={client.id} label={client.name + ' WSL 自动同步'}
+        checked={item.enabled} disabled={working} act={act} />
     </header>
     <div className="wsl-sync-actions">
       <div className="wsl-distro"><span>发行版</span><GlassFormSelect label="WSL 发行版" value={wsl.distro}

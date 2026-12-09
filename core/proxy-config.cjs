@@ -146,10 +146,14 @@ class ProxyConfig {
     if (id === 'codex') this.store.readCatalog?.();
     const injection = this.manager.injection(id);
     const refs = new Set(injection.models.filter((m) => m.included).map((m) => m.ref));
+    const toolSearchModels = new Set(injection.codexToolSearchModels);
     const providers = (this.manager.effectiveProviders?.(id) || this.store.state.providers).flatMap((p) => {
       const models = p.models.filter((m) => refs.has(modelRef(p.id, m.model))).map(m => {
-        const mode = id === 'codex' && injection.codexToolModes?.[modelRef(p.id, m.model)];
-        return mode && mode !== 'auto' ? { ...m, codexToolMode: mode } : m;
+        const ref = modelRef(p.id, m.model);
+        const mode = id === 'codex' && injection.codexToolModes?.[ref];
+        const model = mode && mode !== 'auto' ? { ...m, codexToolMode: mode } : m;
+        return id === 'codex' && m.wireApi === 'openai-chat' && toolSearchModels.has(ref)
+          ? { ...model, codexToolSearch: true } : model;
       });
       if (!models.length) return [];
       // Storage-only fields are not routing changes. Reload adds an undefined
@@ -520,8 +524,10 @@ class ProxyConfig {
       const routed = current && ["system", "direct", "direct-doh"].includes(current.network)
         ? { ...provider, network: current.network } : provider;
       const protocols = this.manager?.options?.protocols;
-      return protocols ? { ...routed, models: routed.models.map(model => ({ ...model,
-        wireApi: protocols.select(routed, model, id) })) } : routed;
+      // The applied Codex catalog advertises tool search for the Chat bridge.
+      // Keep that route on the applied protocol until the next explicit sync.
+      return protocols ? { ...routed, models: routed.models.map(model => id === 'codex' && model.codexToolSearch === true
+        ? model : { ...model, wireApi: protocols.select(routed, model, id) }) } : routed;
     });
     return { providers: this.error ? [] : providers, accountless: plan?.accountless === true,
       gatewayAuth: plan?.gatewayAuth === true, localToken: this.error ? undefined : plan?.localToken };

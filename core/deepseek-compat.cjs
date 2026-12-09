@@ -38,6 +38,8 @@ function codexApiMetadata(entry, provider, model) {
   // Responses Lite is an OpenAI backend optimization, not a capability proved
   // by an API model's name or inherited official template.
   const portable = { ...entry, use_responses_lite: false };
+  if (model?.wireApi === 'openai-chat' && model.codexToolSearch === true)
+    return { ...portable, supports_search_tool: true, tool_mode: 'direct' };
   if (model?.wireApi !== 'openai-responses' || !compatibleResponsesTools(provider, model)) return portable;
   const compatible = { ...portable, prefer_websockets: false, tool_mode: null,
     apply_patch_tool_type: 'freeform', shell_type: 'shell_command' };

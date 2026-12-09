@@ -484,7 +484,10 @@ class Router {
       const encodeArrayArguments = mifyGemini && route.model?.codexToolMode !== 'native';
       const nativeToolBridge = route.protocol === 'openai-responses' &&
         (encodeArrayArguments || needsResponsesToolBridge(route.provider, route.body, route.model));
-      const bridge = route.protocol !== "openai-responses" || nativeToolBridge ? toolBridge(portable.body, { encodeArrayArguments }) : null;
+      const clientToolSearch = client === 'codex' && !route.official && route.protocol === 'openai-chat' &&
+        route.model.codexToolSearch === true && !compacting;
+      const bridge = route.protocol !== "openai-responses" || nativeToolBridge
+        ? toolBridge(portable.body, { encodeArrayArguments, clientToolSearch }) : null;
       const reasoningView = route.protocol === 'openai-responses' && nativeDeepSeek(route.provider) ? this.reasoning.view() : null;
       const originalRequest =
         route.protocol === "openai-responses"

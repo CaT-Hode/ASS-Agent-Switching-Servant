@@ -31,7 +31,7 @@ import { GlassFormSelect } from "./glass-form-select.jsx";
 import { AccountProfile, AccountPlan } from "./account-profile.jsx";
 import { ConnectionStatus, ConnectionPill, ConnectionService, ClientActivity } from "./connections.jsx";
 import { ClientInjection } from "./client-injection.jsx";
-import { WslSyncControl } from "./wsl-sync.jsx";
+import { WslSyncCheckbox, WslSyncControl } from "./wsl-sync.jsx";
 import { AntigravityPanel } from "./antigravity-panel.jsx";
 import { ClientProcessChoice } from "./client-process-choice.jsx";
 import { CodexDesktopLaunch } from "./codex-desktop-launch.jsx";
@@ -319,11 +319,8 @@ function WslClientPanel({ client, state, act, busy, panelRef }) {
           const enabled = !sync?.excludedProviders?.includes(providerId);
           return <li key={providerId}>
             <span>{providerName}</span>
-            <input type="checkbox" className="wsl-checkbox" aria-label={providerName + " WSL 同步"}
-              checked={enabled} disabled={disabled} onChange={event => {
-                const enabled = event.currentTarget.checked;
-                act("wsl-configure", () => api.call("wsl-configure", client.id, { providerId, enabled }));
-              }} />
+            <WslSyncCheckbox clientId={client.id} providerId={providerId} label={providerName + " WSL 同步"}
+              checked={enabled} disabled={disabled} act={act} />
           </li>;
         })}
       </ul> : <p className="injection-empty">暂无可同步的供应商。</p>}

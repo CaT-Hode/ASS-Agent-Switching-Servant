@@ -16,25 +16,48 @@ function functionInput(args) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('上游函数工具参数不是有效 JSON 对象');
   return input;
 }
+function requireClientSearch(item) {
+  if (item.execution != null && item.execution !== 'client')
+    throw Object.assign(Error('该协议仅支持由 Codex 客户端执行的工具发现'), { status: 400 });
+}
+function searchArguments(raw) {
+  let value;
+  try { value = JSON.parse(raw); } catch { throw Error('上游工具发现参数不是完整 JSON'); }
+  if (typeof value?.query !== 'string') throw Error('上游工具发现缺少 query 字符串');
+  return value;
+}
 // Convert client-executed custom/namespace tools to JSON functions. The proxy
 // never executes them; restore the exact client tool identity on the way back.
-function toolBridge(body, { encodeArrayArguments = false } = {}) {
+function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = false } = {}) {
   const mapping = new Map(), names = new Map(), unqualified = new Map(), tools = [];
+  const input = Array.isArray(body.input) ? body.input : null;
+  const searchOutputs = new Map();
+  let searchTool, searchName;
   const key = (namespace, name) => JSON.stringify([namespace || "", name]);
   const aliasKey = (name, custom) => JSON.stringify([name, custom]);
   const wireNameFor = (namespace, name, custom) => namespace || custom
     ? "ass_" + createHash("sha256").update(key(namespace, name)).digest("hex").slice(0, 32) : name;
-  function add(tool, namespace) {
+  function add(tool, namespace, carried) {
     if (tool.type === "namespace") {
-      for (const nested of tool.tools || []) add(nested, namespace ? namespace + "." + tool.name : tool.name);
+      for (const nested of tool.tools || []) add(nested, namespace ? namespace + "." + tool.name : tool.name, carried);
+      return;
+    }
+    if (clientToolSearch && tool.type === 'tool_search') {
+      requireClientSearch(tool);
+      searchTool ??= tool;
       return;
     }
     if (!["custom", "function"].includes(tool.type)) { tools.push(tool); return; }
     const original = { name: tool.name, ...(namespace ? { namespace } : {}), custom: tool.type === "custom" };
     if (!original.custom && encodeArrayArguments && hasArraySchema(tool.parameters)) original.jsonArguments = true;
     const wireName = wireNameFor(namespace, tool.name, original.custom);
-    if (mapping.has(wireName)) throw Object.assign(Error("重复工具定义"), { status: 400 });
-    mapping.set(wireName, original); names.set(key(namespace, tool.name), wireName);
+    const identity = key(namespace, tool.name);
+    const previous = mapping.get(wireName);
+    if (previous && (!carried || names.get(identity) !== wireName || previous.custom !== original.custom))
+      throw Object.assign(Error("重复工具定义"), { status: 400 });
+    carried?.add(wireName);
+    if (previous) return;
+    mapping.set(wireName, original); names.set(identity, wireName);
     const alias = aliasKey(tool.name, original.custom);
     unqualified.set(alias, unqualified.has(alias) ? null : wireName);
     tools.push(original.custom || original.jsonArguments ? { type: "function", name: wireName,
@@ -46,7 +69,35 @@ function toolBridge(body, { encodeArrayArguments = false } = {}) {
       : { ...tool, name: wireName });
   }
   for (const tool of body.tools || []) add(tool, tool.namespace);
+  if (clientToolSearch) {
+    // Build the complete identity map before replaying earlier calls. Codex can
+    // carry the same discovered tools in multiple input items across turns.
+    for (const item of input || []) {
+      if (!['additional_tools', 'tool_search_output'].includes(item.type)) continue;
+      if (item.type === 'tool_search_output') requireClientSearch(item);
+      const carried = new Set();
+      for (const tool of item.tools || []) add(tool, tool.namespace, carried);
+      if (item.type === 'tool_search_output') searchOutputs.set(item, [...carried]);
+    }
+    const occupied = new Set((input || []).filter(item => item.type === 'function_call' && !item.namespace).map(item => item.name));
+    searchName = 'tool_search';
+    for (let i = 1; mapping.has(searchName) || occupied.has(searchName); i++) searchName = `tool_search_${i}`;
+    if (searchTool) tools.push({ type: 'function', name: searchName,
+      description: searchTool.description || 'Search and load matching Codex tools for this task.',
+      parameters: searchTool.parameters || { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'], additionalProperties: false } });
+  }
+  function convertSearchItem(item) {
+    requireClientSearch(item);
+    const call_id = item.call_id || item.id;
+    if (typeof call_id !== 'string' || !call_id)
+      throw Object.assign(Error('工具发现历史缺少调用标识'), { status: 400 });
+    if (item.type === 'tool_search_output') return { type: 'function_call_output', call_id,
+      output: JSON.stringify({ status: item.status || 'completed', tools: searchOutputs.get(item) }) };
+    return { type: 'function_call', call_id, name: searchName,
+      arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {}) };
+  }
   function convertItem(item) {
+    if (clientToolSearch && ['tool_search_call', 'tool_search_output'].includes(item.type)) return convertSearchItem(item);
     if (item.type === "custom_tool_call_output") return { ...item, type: "function_call_output" };
     if (!["function_call", "custom_tool_call"].includes(item.type)) return item;
     const custom = item.type === "custom_tool_call";
@@ -66,12 +117,35 @@ function toolBridge(body, { encodeArrayArguments = false } = {}) {
       arguments: custom ? JSON.stringify({ input }) : mapping.get(name)?.jsonArguments
         ? JSON.stringify({ input: item.arguments || '{}' }) : item.arguments };
   }
+  function convertChoice(choice, inAllowedList = false) {
+    if (!choice || typeof choice !== 'object') return choice;
+    if (clientToolSearch && choice.type === 'tool_search')
+      return searchTool && (choice.execution == null || choice.execution === 'client')
+        ? { type: 'function', name: searchName } : choice;
+    const identity = key(choice.namespace, choice.name);
+    let name = names.get(identity);
+    if (!clientToolSearch && !inAllowedList) return names.has(identity) ? { type: 'function', name } : choice;
+    if (!['function', 'custom'].includes(choice.type)) return choice;
+    const custom = choice.type === 'custom';
+    if (mapping.get(name)?.custom !== custom)
+      name = clientToolSearch && !choice.namespace ? unqualified.get(aliasKey(choice.name, custom)) : undefined;
+    return name ? { type: 'function', name } : choice;
+  }
   const choice = body.tool_choice;
-  const request = { ...body, ...(body.tools ? { tools } : {}),
-    ...(Array.isArray(body.input) ? { input: body.input.map(convertItem) } : {}),
-    ...(choice && typeof choice === "object" && names.has(key(choice.namespace, choice.name))
-      ? { tool_choice: { type: "function", name: names.get(key(choice.namespace, choice.name)) } } : {}) };
+  const toolChoice = choice?.type === 'allowed_tools' && Array.isArray(choice.tools)
+    ? { ...choice, tools: choice.tools.map(item => convertChoice(item, true)) } : convertChoice(choice);
+  if (clientToolSearch && choice?.type === 'tool_search' && toolChoice === choice)
+    throw Object.assign(Error('当前请求未声明可用的客户端工具发现'), { status: 400 });
+  const request = { ...body, ...(body.tools || (clientToolSearch && tools.length) ? { tools } : {}),
+    ...(input ? { input: (clientToolSearch ? input.filter(item => item.type !== 'additional_tools') : input).map(convertItem) } : {}),
+    ...(toolChoice !== choice ? { tool_choice: toolChoice } : {}) };
+  const isSearchCall = value => !!searchTool && value?.type === 'function_call' && value.name === searchName;
   function item(value) {
+    if (isSearchCall(value)) {
+      const { name, arguments: args, ...rest } = value;
+      return { ...rest, id: `tsc_${value.call_id}`, type: 'tool_search_call', execution: 'client',
+        arguments: value.status === 'in_progress' ? {} : searchArguments(args) };
+    }
     const original = value?.type === "function_call" && mapping.get(value.name);
     if (!original) return value;
     const { custom, jsonArguments, ...identity } = original;
@@ -85,9 +159,11 @@ function toolBridge(body, { encodeArrayArguments = false } = {}) {
     return { ...value, ...(Array.isArray(value.output) ? { output: value.output.map(item) } : {}) };
   }
   async function* restore(events) {
-    const encoded = new Map(), argumentsById = new Map(); let sequence = 0;
+    const encoded = new Map(), argumentsById = new Map(), searchIds = new Set(); let sequence = 0;
     const output = event => ({ ...event, sequence_number: sequence++ });
     for await (const e of events) {
+      if (e.type === 'response.output_item.added' && isSearchCall(e.item)) searchIds.add(e.item.id);
+      if (searchIds.has(e.item_id) && ['response.function_call_arguments.delta', 'response.function_call_arguments.done'].includes(e.type)) continue;
       const original = e.type === 'response.output_item.added' && mapping.get(e.item?.name);
       if (original && (original.custom || original.jsonArguments)) encoded.set(e.item.id, original);
       if (encoded.has(e.item_id) && e.type === "response.function_call_arguments.delta") {

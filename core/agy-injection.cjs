@@ -116,7 +116,7 @@ function agyModelCatalog(providers = [], capabilities = {}, defaultRef = null) {
         efforts: supportsThinking ? efforts : [],
         defaultEffort: supportsThinking ? defaultEffort : "",
         features: {
-          supportsImages: cap.vision === true,
+          supportsImages: m.supportsImages ?? (cap.vision === true),
           supportsToolCalls: cap.tools !== false,
           supportsThinking,
         },

@@ -2,8 +2,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { MessageChannel, Worker } = require("node:worker_threads");
 const { atomic } = require("./config.cjs");
+const { usageWindow } = require("./usage-common.cjs");
 const { excludedAntigravityUsageSessions } = require("./usage-extra.cjs");
 const { purgeAntigravityUsageCache } = require("./usage-readers.cjs");
+const { readUsageDays } = require("./usage-ledger.cjs");
 class UsageHistory {
   constructor({ dataDir, crypto, getOptions, onChange = () => {} }) {
     this.file = path.join(dataDir, "usage-history.enc.json");
@@ -11,8 +13,13 @@ class UsageHistory {
     this.getOptions = getOptions;
     this.onChange = onChange;
     const cached = this.readCache() || null;
-    this.initial = purgeAntigravityUsageCache(cached, excludedAntigravityUsageSessions(dataDir));
+    const excluded = excludedAntigravityUsageSessions(dataDir);
+    this.initial = purgeAntigravityUsageCache(cached, excluded);
     this.state = this.initial?.snapshot || { rows: [], sources: [], updatedAt: null };
+    if (!this.initial) {
+      try { this.state.rows = readUsageDays(dataDir, usageWindow(getOptions().now), excluded) || []; }
+      catch { this.state.error = "用量日归档读取失败，保留原文件"; }
+    }
     this.worker = null;
     this.job = null;
     this.saveFailed = false;

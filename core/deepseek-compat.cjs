@@ -34,11 +34,18 @@ function needsResponsesToolBridge(provider, body, model) {
   );
 }
 
+function codexImageMetadata(entry, enabled) {
+  if (typeof enabled !== 'boolean') return entry;
+  const input = entry.input_modalities || ['text'];
+  if (input.includes('image') === enabled) return entry;
+  return { ...entry, input_modalities: enabled ? [...input, 'image'] : input.filter(value => value !== 'image') };
+}
+
 function codexApiMetadata(entry, provider, model) {
   // This HTTP gateway can pass through accepted extensions on existing
   // requests. Fresh API sessions use ordinary Responses reasoning and context
   // unless a feature is implemented by the selected adapter.
-  const portable = { ...entry, use_responses_lite: false, prefer_websockets: false,
+  const portable = { ...codexImageMetadata(entry, model?.supportsImages), use_responses_lite: false, prefer_websockets: false,
     supports_reasoning_effort_updates: false, supports_experimental_context: false,
     supports_search_tool: false, service_tiers: [], additional_speed_tiers: [] };
   delete portable.default_service_tier;
@@ -57,4 +64,4 @@ function codexApiMetadata(entry, provider, model) {
     support_verbosity: true, default_verbosity: 'low' };
 }
 
-module.exports = { TOOL_MODES, validToolRef, validToolModes, nativeDeepSeek, needsResponsesToolBridge, codexApiMetadata };
+module.exports = { TOOL_MODES, validToolRef, validToolModes, nativeDeepSeek, needsResponsesToolBridge, codexApiMetadata, codexImageMetadata };

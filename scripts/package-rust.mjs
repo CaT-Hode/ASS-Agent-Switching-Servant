@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,15 @@ const output = path.join(release, 'ASS-win32-x64');
 if (process.platform !== 'win32' || process.arch !== 'x64' || !process.versions.node.startsWith('24.'))
   throw Error('Packaging needs Windows x64 and Node.js 24');
 localRelease.prePackageGuard({ root });
+
+const executable = path.join(root, 'desktop-rust', 'target', 'release', 'ASS.exe');
+const [productVersion, fileVersion] = execFileSync('powershell.exe',
+  ['-NoProfile', '-NonInteractive', '-Command',
+    '$info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:ASS_PACKAGE_EXECUTABLE); $info.ProductVersion; $info.FileVersion'],
+  { env: { ...process.env, ASS_PACKAGE_EXECUTABLE: executable }, encoding: 'utf8', windowsHide: true })
+  .trim().split(/\r?\n/);
+if (productVersion !== version || fileVersion !== version)
+  throw Error(`ASS.exe reports product version ${productVersion} and file version ${fileVersion}. Rebuild it for ${version} before packaging.`);
 
 fs.mkdirSync(release, { recursive: true });
 if (fs.existsSync(output)) throw Error('Package already exists. Use a new version or move the inactive package out of release.');
@@ -32,7 +42,7 @@ function copyTree(from, to, allowed = () => true) {
 }
 
 try {
-  copy('desktop-rust/target/release/ASS.exe', 'ASS.exe');
+  copy(executable, 'ASS.exe');
   copy(process.execPath, 'resources/node.exe');
   copy('assets/ass.ico', 'resources/ass.ico');
   copy('LICENSE', 'LICENSE');

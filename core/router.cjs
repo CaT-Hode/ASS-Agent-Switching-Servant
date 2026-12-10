@@ -520,8 +520,10 @@ class Router {
       };
       const sendCompatible = requestBody => this.protocolCompatibility.send(requestBody, send, {
         provider: route.provider, url: route.url, protocol: route.protocol, codex: client === 'codex', signal: controller.signal,
+        bridgeResponsesTools: foreignCodex && route.protocol === 'openai-responses' && !nativeToolBridge &&
+          route.model.codexToolMode !== 'native' ? body => toolBridge(withoutInputItem(body, 'additional_tools')) : undefined,
       });
-      let { response: upstreamResponse, sample: compatibilityError } = await sendCompatible(request);
+      let { response: upstreamResponse, sample: compatibilityError, bridge: retryBridge } = await sendCompatible(request);
       let upstreamError;
       // Reissue only an explicit tool-type rejection received before generation.
       // Keep the original diagnostic when the error has a different cause.
@@ -545,7 +547,7 @@ class Router {
         httpStatus = null;
         upstreamId = undefined;
         failureLayer = 'network';
-        ({ response: upstreamResponse, sample: compatibilityError } = await sendCompatible(request));
+        ({ response: upstreamResponse, sample: compatibilityError, bridge: retryBridge } = await sendCompatible(request));
         upstreamError = undefined;
       }
       const response = upstreamResponse.ok ? metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true)) : upstreamResponse;
@@ -597,10 +599,11 @@ class Router {
         if (body.stream === false) await write(res, JSON.stringify(checkpoint));
         else for (const event of this.compaction.events(checkpoint))
           await write(res, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-      } else if (nativeToolBridge || reasoningView) {
+      } else if (nativeToolBridge || retryBridge || reasoningView) {
+        const responsesBridge = retryBridge || bridge;
         if (body.stream === false || match[1]) {
           const { value } = await readTaskJSON(response);
-          const toolsRestored = bridge ? bridge.response(value) : value;
+          const toolsRestored = responsesBridge ? responsesBridge.response(value) : value;
           const restored = reasoningView ? reasoningView.response(toolsRestored) : toolsRestored;
           res.writeHead(response.status, { 'content-type': 'application/json',
             'x-ass-provider': route.provider.id, 'x-ass-request-id': requestId });
@@ -611,7 +614,7 @@ class Router {
           res.flushHeaders();
           let events = nativeResponsesEvents(response.body, controller.signal);
           if (reasoningView) events = reasoningView.restore(events);
-          if (bridge) events = bridge.restore(events);
+          if (responsesBridge) events = responsesBridge.restore(events);
           for await (const original of events) {
             const event = outputEvent ? outputEvent(original) : original;
             await write(res, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);

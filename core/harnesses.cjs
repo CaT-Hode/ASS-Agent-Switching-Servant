@@ -1213,8 +1213,11 @@ class HarnessManager {
   materialize(plan) {
     assertClaudeAccount(plan, this.state.workspace || path.join(this.dataDir, "workspace"));
     if (plan.requiresNativeInjection) {
-      const status = this.options.nativeConfig?.status(plan.harness, true);
-      if (!status?.applied) throw Error("模型接入配置尚未同步，请先在接入控制中同步后再启动");
+      const native = this.options.nativeConfig;
+      if (!native?.status(plan.harness, true).applied) {
+        if (!native?.activated?.has(plan.harness)) throw Error("模型接入配置尚未同步，请先在接入控制中同步后再启动");
+        native.sync(plan.harness);
+      }
       for (const [file, content] of plan.launchFiles || []) {
         safePath(file);
         atomic(file, content);

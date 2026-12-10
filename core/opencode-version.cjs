@@ -12,7 +12,7 @@ function version(launcher, dir) {
   if (/^[12]\./.test(launcher?.version || '')) return Number(launcher.version[0]);
   if (launcher?.version) throw Error('OpenCode CLI 版本未支持');
   const entry = launcher?.entryPoint || launcher?.executable;
-  if (entry) for (const relative of ['.', '..', '../..']) {
+  if (entry) for (const relative of ['.', '..', '../..', 'node_modules/@opencode/cli', 'node_modules/opencode-ai']) {
     try { const p = JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry), relative, 'package.json'), 'utf8'));
       if (p.name === '@opencode/cli' && /^2\./.test(p.version)) return 2;
       if (p.name === 'opencode-ai' && /^1\./.test(p.version)) return 1;
@@ -20,8 +20,9 @@ function version(launcher, dir) {
   }
   const file = dir && path.join(dir, 'opencode.db');
   if (file && fs.existsSync(file)) return database(file, db => {
-    const v1 = ['session', 'message', 'part'].every(t => hasTable(db, t)), v2 = ['session_v2', 'session_message'].every(t => hasTable(db, t));
-    if (v1 !== v2) return v2 ? 2 : 1;
+    // OpenCode 2 retains the v1 tables after importing the old sessions.
+    if (['session_v2', 'session_message', 'credential'].every(t => hasTable(db, t))) return 2;
+    if (['session', 'message', 'part'].every(t => hasTable(db, t))) return 1;
     throw Error('OpenCode 数据库版本无法唯一识别，请配置已知版本 CLI');
   });
   if (!launcher?.ready) return 1; // Empty uninstalled home has no active native CLI.

@@ -107,6 +107,11 @@ function reasoning(model) {
     ]),
   );
 }
+function openCodeCredential(dir, id, key) {
+  if (require('./opencode-version.cjs').credentials(dir)?.some(r => r.integrationID === id &&
+      (r.value.type !== 'key' || r.value.key !== key || Object.keys(r.value.metadata || {}).length || Object.keys(r.value.configuration || {}).length)))
+    throw Error('OpenCode 接入供应商已有原生 credential，可能覆盖 ASS 密钥；请先在原生客户端整理该供应商账户');
+}
 function compose(harness, manager, selection, targetOverride) {
   const target = targetOverride || locations(harness, manager),
     fields = [], renames = new Map();
@@ -145,9 +150,7 @@ function compose(harness, manager, selection, targetOverride) {
       renames.set('ASS-' + id.slice(4), id);
       const headers = p.extraHeaders || {};
       if (harness === "opencode") {
-        if (target.major === 2 && require('./opencode-version.cjs').credentials(target.dir)?.some(r => r.integrationID === id &&
-          (r.value.type !== 'key' || r.value.key !== p.apiKey || Object.keys(r.value.metadata || {}).length || Object.keys(r.value.configuration || {}).length)))
-          throw Error('OpenCode 接入供应商已有原生 credential，可能覆盖 ASS 密钥；请先在原生客户端整理该供应商账户');
+        if (target.major === 2) openCodeCredential(target.dir, id, p.apiKey);
         const value = {
           name: p.name,
           npm: NPMS[wire],
@@ -158,6 +161,10 @@ function compose(harness, manager, selection, targetOverride) {
               {
                 name: m.displayName,
                 limit: { context: m.contextWindow, output: m.maxOutputTokens },
+                ...(typeof m.supportsImages === 'boolean' ? {
+                  attachment: m.supportsImages,
+                  modalities: { input: m.supportsImages ? ["text", "image"] : ["text"], output: ["text"] },
+                } : {}),
                 reasoning: m.efforts.length > 0,
                 ...(wire === "anthropic"
                   ? {}
@@ -200,7 +207,7 @@ function compose(harness, manager, selection, targetOverride) {
             name: m.displayName,
             contextWindow: m.contextWindow,
             maxTokens: m.maxOutputTokens,
-            input: ["text"],
+            input: m.supportsImages ? ["text", "image"] : ["text"],
             reasoning: m.efforts.length > 0,
             thinkingLevelMap: reasoning(m),
           })),
@@ -231,11 +238,12 @@ function compose(harness, manager, selection, targetOverride) {
         }, { credentialProvider: id });
         for (const m of injectedModels) {
           const alias = id + "-" + createHash("sha256").update(m.model).digest("hex").slice(0, 16);
+          const capabilities = [...(m.efforts.length ? ["thinking"] : []), ...(m.supportsImages ? ["image_in"] : [])];
           renames.set('ASS-' + alias.slice(4), alias);
           field(target.config, "toml", ["models", alias], {
             provider: id, model: m.model, display_name: m.displayName,
             max_context_size: m.contextWindow,
-            ...(m.efforts.length ? { capabilities: ["thinking"] } : {}),
+            ...(capabilities.length ? { capabilities } : {}),
             ...(!legacy ? { max_output_size: m.maxOutputTokens, support_efforts: m.efforts,
               ...(m.efforts.length ? { default_effort: m.defaultEffort } : {}) } : {}),
           });
@@ -251,7 +259,7 @@ function compose(harness, manager, selection, targetOverride) {
             name: m.displayName,
             contextWindow: m.contextWindow,
             maxTokens: m.maxOutputTokens,
-            input: ["text"],
+            input: m.supportsImages ? ["text", "image"] : ["text"],
             reasoningEfforts: dsh.reasoning(m),
           })),
         });
@@ -470,7 +478,7 @@ class NativeConfig {
       const plan = enabled ? this.desired(id) : null;
       if (plan && !plan.modelCount && !plan.nativeModelCount && !this.activated.has(id) && !this.manager.options.isConnected?.(id))
         throw Error("没有可接入的模型，请先开启供应商及其兼容模型");
-      this.fields.plan(id, plan ? plan.fields : this.retained(id));
+      this.fields.plan(id, plan ? plan.fields : this.retained(id), { overwrite: enabled });
     }
   }
   retained(id) {
@@ -486,7 +494,7 @@ class NativeConfig {
       const plan = this.desired(id, selection);
       if (!plan.modelCount && !plan.nativeModelCount && !this.activated.has(id) && !this.manager.options.isConnected?.(id))
         throw Error("没有可接入的模型，请先开启供应商及其兼容模型");
-      this.fields.apply(id, plan.fields);
+      this.fields.apply(id, plan.fields, { overwrite: true });
       this.activated.add(id);
       delete this.errors[id];
       return plan;
@@ -494,6 +502,30 @@ class NativeConfig {
       this.errors[id] = error.message;
       throw error;
     }
+  }
+  migrateOpenCode() {
+    const owned = this.fields.entries.filter((e) => e.harness === "opencode");
+    if (!owned.some((e) => e.after.value?.type === "api")) return;
+    const base = locations("opencode", this.manager);
+    if (base.major !== 2) return;
+    const targets = [base, ...(this.manager.state.nativeProfileTargets?.opencode || []).map((dir) => {
+      this.validateProfile("opencode", dir);
+      return profileLocations("opencode", dir, base);
+    })];
+    const migrated = new Set();
+    const desired = owned.map((e) => {
+      const target = targets.find(t => t.config === e.file);
+      const id = e.path[0] === "provider" && e.path[1];
+      const legacy = target && id && owned.find(row => row.file === target.auth &&
+        row.credentialProvider === id && row.after.value?.type === "api");
+      if (!legacy) return { ...e, value: e.after.value };
+      const key = legacy.after.value.key;
+      openCodeCredential(target.dir, id, key);
+      migrated.add(legacy);
+      const value = e.after.value;
+      return { ...e, credentialProvider: id, value: { ...value, options: { ...value.options, apiKey: key } } };
+    });
+    if (migrated.size) this.fields.apply("opencode", desired.filter((_, index) => !migrated.has(owned[index])), { overwrite: true });
   }
   restore(ids) {
     for (const id of ids.filter((id) => this.isDirect(id))) {
@@ -570,7 +602,7 @@ class NativeConfig {
         modelCount = plan.modelCount;
         if (enabled) {
           if (!modelCount && !plan.nativeModelCount && !this.activated.has(id) && !this.manager.options.isConnected?.(id)) error = "没有可接入的模型";
-          pending = this.fields.plan(id, plan.fields).files.length > 0;
+          pending = this.fields.plan(id, plan.fields, { overwrite: true }).files.length > 0;
         }
       } catch (e) {
         error = e.message;

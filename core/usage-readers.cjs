@@ -3,9 +3,11 @@
 // cache reads/writes; reasoning is a subset of output, never an extra charge.
 const fs = require("node:fs");
 const path = require("node:path");
+const { compose } = require("node:stream");
+const { createZstdDecompress } = require("node:zlib");
 const { nativeLocations } = require("./credential-status.cjs");
 const { safePath } = require("./native-fields.cjs");
-const { hash, num, known, label, dayKey, localHour, normalized } = require("./usage-common.cjs");
+const { hash, num, known, label, dayKey, localHour, normalized, usageWindow } = require("./usage-common.cjs");
 const extra = require("./usage-extra.cjs");
 const locations = require('./usage-locations.cjs');
 const { ids: clientIds } = require("./client-registry.cjs");
@@ -20,6 +22,7 @@ const FILE_SOURCES = {
   antigravity: { format: 'Antigravity 会话 transcript JSONL', paths: extra.antigravityFiles },
 };
 const SESSION_DIRS = { codex: ['sessions', 'archived_sessions'], claude: ['projects'] };
+const codexArchive = file => file.endsWith(".jsonl.zst");
 function codexUsage(u) {
   return normalized(
     u.input_tokens,
@@ -219,10 +222,10 @@ async function readJsonl(file, client, fileKey, context) {
         : client === "antigravity"
           ? /"PLANNER_RESPONSE"/
           : /"(?:assistant|session)"/;
-  for await (const chunk of fs.createReadStream(file, {
-    encoding: "utf8",
-    highWaterMark: 256 * 1024,
-  })) {
+  const input = fs.createReadStream(file, { highWaterMark: 256 * 1024 });
+  const stream = client === "codex" && codexArchive(file)
+    ? compose(input, createZstdDecompress()) : input;
+  for await (const chunk of stream.setEncoding("utf8")) {
     pending += chunk;
     let cut;
     while ((cut = pending.indexOf("\n")) >= 0) {
@@ -353,7 +356,7 @@ function filesUnder(dir, found, depth = 0, status) {
     if (e.isSymbolicLink()) continue;
     const f = path.join(dir, e.name);
     if (e.isDirectory()) filesUnder(f, found, depth + 1, status);
-    else if (e.isFile() && e.name.endsWith(".jsonl")) found.push(f);
+    else if (e.isFile() && (e.name.endsWith(".jsonl") || status.client === "codex" && codexArchive(e.name))) found.push(f);
     if (found.length >= 5000) {
       status.partial = true;
       break;
@@ -381,23 +384,19 @@ function rootsFor(client, options) {
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   return [...new Set(dirs)];
 }
-async function scan(options, previousCache = {}, previousLocations = {}, onRecords) {
+async function scan(options, previousCache = {}, previousLocations = {}, onRecords, retained = {}) {
   const cache = {},
     records = new Map(),
     sources = [];
-  const now = options.now || Date.now(),
-    earliest = new Date(now);
-  earliest.setDate(earliest.getDate() - 364);
-  const from = dayKey(earliest),
-    to = dayKey(now);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const now = options.now || Date.now();
+  const { from, to, timeZone } = usageWindow(now);
   const excludedAntigravity = extra.excludedAntigravityUsageSessions(options.dataDir);
   let codexRoots = [];
   try { codexRoots = rootsFor('codex', options); } catch { /* Per-client status below reports inaccessible roots. */ }
   const discovery = await locations.discover({ ...options, codexRoots }, previousLocations);
   const offline = discovery.unavailable.size ? Object.entries(previousCache).filter(([, entry]) => discovery.unavailable.has(entry.distro)) : [];
   let bytes = 0;
-  const codexIdentities = new Set(), codexSuperseded = new Set();
+  const codexIdentities = new Set(), codexSuperseded = new Set(retained.superseded);
   const putRecord = (row, fileUpdatedAt) => {
     if (row.client === 'codex') codexIdentities.add(row.codexLegacyIdentity || row.key);
     if (row.day < from || row.day > to) return;
@@ -414,6 +413,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
   for (const client of CLIENTS) {
     const spec = FILE_SOURCES[client], cacheVersion = client === 'codex' ? CODEX_CACHE_VERSION : 3;
     const previousCount = records.size;
+    for (const row of retained.byClient?.get(client) || []) putRecord(row, row.fileUpdatedAt);
     const source = {
       client,
       files: 0,
@@ -533,7 +533,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
     sources.push(source);
   }
   const rows = aggregateUsage(records);
-  onRecords?.(records);
+  onRecords?.(records, codexSuperseded);
   return {
     cache,
     locations: discovery.saved,
@@ -548,13 +548,14 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
   };
 }
 
-function aggregateUsage(records) {
+function aggregateUsage(records, daily = false) {
   const buckets = new Map();
   for (const r of records.values()) {
-    const key = JSON.stringify([r.day, r.hour, r.client, r.provider, r.model]);
+    const hour = daily ? null : r.hour;
+    const key = JSON.stringify([r.day, hour, r.client, r.provider, r.model]);
     const b = buckets.get(key) || {
       day: r.day,
-      hour: r.hour,
+      hour,
       client: r.client,
       model: r.model,
       provider: r.provider,
@@ -613,6 +614,7 @@ module.exports = {
   readJsonl,
   readOpenCode,
   readDsh,
+  aggregateUsage,
   purgeAntigravityUsageCache,
   scan,
 };

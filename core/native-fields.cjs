@@ -250,7 +250,7 @@ class NativeFields {
     }
     this.save({ entries: p.beforeEntries, pending: null });
   }
-  plan(harness, desired = [], { repair = false } = {}) {
+  plan(harness, desired = [], { repair = false, overwrite = false } = {}) {
     this.recoveryCheck();
     if (this.state.pending) throw Error("原生接入事务待恢复，请点击重新同步");
     const previous = this.entries.filter((e) => e.harness === harness);
@@ -267,7 +267,7 @@ class NativeFields {
     if (repair && (!previous.length || requested.size !== before.size ||
         [...requested].some(([id, d]) => !before.has(id) || !equal(present(d.value), before.get(id).after))))
       throw Error("没有可信的已接入字段可供修复");
-    const files = new Map(),
+    const files = new Map(), drifted = new Set(),
       entries = this.entries.filter((e) => e.harness !== harness);
     for (const id of new Set([...before.keys(), ...requested.keys()])) {
       const old = before.get(id),
@@ -287,11 +287,22 @@ class NativeFields {
         }
         files.set(e.file, file);
       }
-      const { current } = fieldAt(document(file.after, e.format).data, e.path, e.selector);
-      if (old && !equal(current, old.after) && !repair)
-        throw Error(
-          `原生配置的 ASS 字段已被外部修改：${path.basename(e.file)} · ${e.path.join(" / ")}`,
-        );
+      let doc = document(file.after, e.format);
+      if (old && (repair || overwrite) && harness === "opencode" && e.path[0] === "provider" &&
+          e.path.length === 2 && Object.hasOwn(doc.data, "provider") && !object(doc.data.provider)) {
+        // An invalid provider value contains no usable provider entries.
+        drifted.add(e.file);
+        file.after = edit(file.after, e.format, ["provider"], present({}));
+        doc = document(file.after, e.format);
+      }
+      const { current } = fieldAt(doc.data, e.path, e.selector);
+      if (old && !equal(current, old.after)) {
+        if (!repair && !overwrite)
+          throw Error(
+            `原生配置的 ASS 字段已被外部修改：${path.basename(e.file)} · ${e.path.join(" / ")}`,
+          );
+        drifted.add(e.file);
+      }
       if (!old && current.exists && !next.replace)
         throw Error(
           `原生配置已有同名字段：${path.basename(e.file)} · ${e.path.join(" / ")}`,
@@ -324,11 +335,14 @@ class NativeFields {
     return {
       entries,
       files: [...files.values()].filter((f) => f.before !== f.after),
+      drifted,
     };
   }
-  apply(harness, desired = []) {
+  apply(harness, desired = [], options) {
     this.recover();
-    const plan = this.plan(harness, desired);
+    const plan = this.plan(harness, desired, options);
+    const changed = plan.files.filter((file) => plan.drifted.has(file.file));
+    if (changed.length) this.backup(harness, { files: changed });
     this.commit(plan);
   }
   repairPlan(harness) {

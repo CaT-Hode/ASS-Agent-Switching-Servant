@@ -416,7 +416,7 @@ async function fillVerifiedSupplier(provider) {
   const current = store.state.providers.find((p) => p.id === provider.id);
   if (!current || current.apiKey !== provider.apiKey || current.baseUrl !== provider.baseUrl || current.models.length) return;
   const models = report.models.flatMap((m) => {
-    try { return [normalizeModel({ model: m.model, displayName: m.displayName,
+    try { return [normalizeModel({ model: m.model, displayName: m.displayName, declared: m.declared,
       ...(require("../core/client-policy.cjs").officialApiService(current) === "deepseek" ? { wireApi: "openai-chat" } : {}),
       ...(m.declared.contextWindow >= 4096 ? { contextWindow: m.declared.contextWindow } : {}) }, current, store.officialModels)]; }
     catch { return []; }
@@ -1301,6 +1301,8 @@ else {
           },
         }),
       });
+      if (!testMode && connections.enabled.opencode)
+        void runtimeHealth.background('opencode-config-migration', () => nativeConfig.migrateOpenCode());
       wslSync = new WslSync({ dataDir, crypto: safeStorage, port: servicePort, onChange: push,
         // An isolated Windows profile shares the user's Linux home unless it opts in.
         enableDetectedByDefault: !process.env.ASS_DATA_DIR,
@@ -2028,6 +2030,10 @@ else {
         );
         invalidateReports(provider, false);
         queueProtocolChecks(provider, model.model);
+        if (typeof model.supportsImages === 'boolean' && !connections.busy && !router.clientActive('codex')) {
+          try { proxyConfig.refreshOfficialCatalog(); }
+          catch (error) { runtimeHealth?.record('codex-catalog-refresh', error); }
+        }
       });
       register("delete-model", (provider, name, expected) => {
         // The trusted renderer confirms next to the model's delete button.

@@ -8,6 +8,18 @@ import { GlassSelect } from "./vendor/liquid-glass/glass-select";
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const initialProtocols = Object.entries(protocols).map(([value, label]) => ({ value, label }));
 
+export function ModelImageSwitch({ model, templateSupportsImages, disabled, onChange }) {
+  const gpt = model.wireApi === "openai-responses" && model.model.split("/").at(-1).toLowerCase().startsWith("gpt");
+  const checked = model.supportsImages ?? model.nativeSupportsImages ?? (gpt && templateSupportsImages);
+  return (
+    <label className="check-field small">
+      <input type="checkbox" role="switch" aria-label={[model.model, "图片输入"].filter(Boolean).join(" ")}
+        checked={!!checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+      图片输入
+    </label>
+  );
+}
+
 function Stops({ selected }) {
   return (
     <div className="effort-stops">
@@ -59,6 +71,7 @@ export function ModelEditor({
   onClose,
   className,
   capabilities,
+  templateSupportsImages,
 }) {
   const [section, setSection] = useState("configuration");
   const [draft, setDraft] = useState(() =>
@@ -194,6 +207,10 @@ export function ModelEditor({
                 onValueChange={(value) => set("maxOutputTokens", Number(value))}
               />
             </Field>
+          </div>
+          <div className="form-section">
+            <ModelImageSwitch model={draft} templateSupportsImages={templateSupportsImages} disabled={busy}
+              onChange={enabled => set("supportsImages", enabled)} />
           </div>
           <div className="form-section">
             <div className="section-heading">

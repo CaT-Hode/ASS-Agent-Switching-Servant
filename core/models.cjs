@@ -1,5 +1,5 @@
 const crypto = require("node:crypto");
-const { codexApiMetadata } = require('./deepseek-compat.cjs');
+const { codexApiMetadata, codexImageMetadata } = require('./deepseek-compat.cjs');
 const { DEFAULT_OUTPUT_TOKENS } = require('./output-tokens.cjs');
 const { compactTokenLimit } = require('./context-budget.cjs');
 const { CONFIG_LIMITS, checkSize, validateProviders } = require('./config-limits.cjs');
@@ -78,6 +78,9 @@ function normalizeModel(raw, provider, officialModels = []) {
       /[\x00-\x1f\x7f]/.test(raw.displayName))
   )
     throw new Error("显示名称无效");
+  if (raw.supportsImages !== undefined && typeof raw.supportsImages !== 'boolean')
+    throw new Error("图片输入能力须为布尔值");
+  const supportsImages = raw.supportsImages ?? raw.declared?.vision;
   return {
     model: raw.model.trim(),
     displayName: raw.displayName?.trim() || raw.model.trim(),
@@ -89,6 +92,7 @@ function normalizeModel(raw, provider, officialModels = []) {
     efforts,
     defaultEffort: efforts.includes(selected) ? selected : efforts[0],
     enabled: raw.enabled !== false,
+    ...(typeof supportsImages === 'boolean' ? { supportsImages } : {}),
     maxOutputTokens: Math.min(
       contextWindow,
       Math.max(1024, Number(raw.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS),
@@ -119,8 +123,10 @@ function normalizeHeaders(raw) {
   return raw;
 }
 function officialModel(native, override = {}, officialModels = []) {
-  return normalizeModel({ model: native.slug, displayName: override.displayName || native.display_name,
-    enabled: override.enabled !== false }, { id: 'official', wireApi: 'openai-responses' }, officialModels);
+  return { ...normalizeModel({ model: native.slug, displayName: override.displayName || native.display_name,
+    enabled: override.enabled !== false, supportsImages: override.supportsImages },
+    { id: 'official', wireApi: 'openai-responses' }, officialModels),
+  nativeSupportsImages: native.input_modalities?.includes('image') === true };
 }
 function normalizeProvider(raw, officialModels = []) {
   if (!raw || typeof raw !== "object") throw new Error("供应商配置无效");
@@ -248,7 +254,7 @@ function makeCatalog(officialModels, providers, overrides = {}) {
   // a newer release. ASS overrides are local UI preferences, never a catalog
   // replacement for official models (even a stale disabled/renamed override).
   // Add only missing legacy fields required by older CLI consumers.
-  const models = structuredClone(officialModels.length ? officialModels : templates).map(compatibleCatalogModel);
+  const nativeModels = structuredClone(officialModels.length ? officialModels : templates).map(compatibleCatalogModel);
   const apply = (entry, m) => ({
     ...entry,
     context_window: m.contextWindow,
@@ -264,7 +270,8 @@ function makeCatalog(officialModels, providers, overrides = {}) {
     })),
   });
   const template = { ...baseline,
-    ...(models.find((x) => x.slug === "gpt-6-astra") || models[0] || templates[0]) };
+    ...(nativeModels.find((x) => x.slug === "gpt-6-astra") || nativeModels[0] || templates[0]) };
+  const models = nativeModels.map(entry => codexImageMetadata(entry, overrides[entry.slug]?.supportsImages));
   for (const p of providers.filter((p) => p.enabled))
     for (const m of p.models.filter((m) => m.enabled)) {
       const nativeGPT =

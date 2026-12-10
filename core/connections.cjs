@@ -287,6 +287,7 @@ class Connections {
     const stopName = plan.scope === "codex" ? "Codex" : NAMES[plan.scope];
     let desktopStopped = false;
     let restoredSessions = 0;
+    let sessionRestoreNotice = "";
     try {
       await this.processes.refresh();
       if (
@@ -376,7 +377,12 @@ class Connections {
         // Recheck after asynchronous process operations. Never overwrite concurrent user edits.
         this.preflight(plan.ids, false, plan.quit);
         if (plan.ids.includes("codex")) {
-          restoredSessions = (await this.sessionHandoff?.restore())?.count || 0;
+          try { restoredSessions = (await this.sessionHandoff?.restore())?.count || 0; }
+          catch {
+            // Session migration requires an idle Codex and is independent of
+            // detaching the current configuration.
+            sessionRestoreNotice = " Codex 对话保留原有模型绑定。";
+          }
           this.config.detach();
         }
         if (!plan.quit) this.nativeConfig?.restore(plan.ids);
@@ -404,11 +410,11 @@ class Connections {
       }
       if (restart) return {
         ok: true, quit: false, restart: restarted,
-        message: restarted.ok ? "接入配置已更新，所选桌面客户端已重启。"
-          : "接入配置已更新，但客户端重启未完成；请检查窗口并从开始菜单手动重启。",
+        message: (restarted.ok ? "接入配置已更新，所选桌面客户端已重启。"
+          : "接入配置已更新，但客户端重启未完成；请检查窗口并从开始菜单手动重启。") + sessionRestoreNotice,
       };
       if (close) return { ok: true, quit: false, closed: true, restoredSessions,
-        message: `${restoredSessions ? `已恢复 ${restoredSessions} 个对话的官方模型绑定。` : ''}接入配置已更新，${stopName} 已关闭；未重新启动。` };
+        message: `${restoredSessions ? `已恢复 ${restoredSessions} 个对话的官方模型绑定。` : ''}接入配置已更新，${stopName} 已关闭；未重新启动。${sessionRestoreNotice}` };
       return {
         ok: true,
         quit: plan.quit,
@@ -422,7 +428,7 @@ class Connections {
             : plan.ids.includes("claude") && this.proxyConfig?.clients.claude?.accountless
               ? "终端与 Claude 桌面版无账号启动已配置。桌面版重新打开后选择 Continue with Gateway；请保持 ASS 运行。"
               : "已开启接入，从 ASS 新启动客户端时生效。"
-          : "已断开所选客户端、恢复其注入文件；账户与会话数据保留。",
+          : "已断开所选客户端、恢复其注入文件；账户与会话数据保留。" + sessionRestoreNotice,
       };
     } catch (error) {
       if (desktopStopped) throw Error(`${stopName} 已关闭，但接入切换未完成：${error.message}。请检查接入状态后手动打开客户端。`, { cause: error });

@@ -11,7 +11,7 @@ const claudeNative = require("./claude-native.cjs");
 const { OUTPUT_DEFAULTS_VERSION, upgradeModelOutput } = require('./output-tokens.cjs');
 const { officialDefaultModels } = require('./codex-default-models.cjs');
 const { CodexRecovery } = require('./codex-recovery.cjs');
-const { codexApiMetadata } = require('./deepseek-compat.cjs');
+const { codexApiMetadata, codexImageMetadata } = require('./deepseek-compat.cjs');
 const codexLocalAuth = require('./codex-local-auth.cjs');
 const routeOnly = (plan) => { if (!plan) return null; const { nativeClaude, localAuth, attachment, predictionCompatibility, ...route } = plan; return route; };
 const IDS = ["codex", "claude"];
@@ -241,20 +241,26 @@ class ProxyConfig {
     if (!plan.accountless) this.store.readCatalog?.();
     const native = !plan.accountless && this.store.catalogStamp ? structuredClone(this.store.officialModels)
       : plan.catalog.models.filter(m => !m.slug.includes('::'));
+    const configured = new Map((this.store.state?.providers || []).map(p => [p.id, p.models]));
+    const providers = plan.providers.map(provider => ({ ...provider, models: provider.models.map(model => {
+      const enabled = configured.get(provider.id)?.find(m => m.model === model.model)?.supportsImages;
+      return typeof enabled === 'boolean' && enabled !== model.supportsImages ? { ...model, supportsImages: enabled } : model;
+    }) }));
+    const overrides = this.store.state?.officialOverrides;
     const catalog = { ...this.clients.codex.catalog, models: [
-      ...native.map(compatibleCatalogModel),
+      ...native.map(entry => codexImageMetadata(compatibleCatalogModel(entry), overrides?.[entry.slug]?.supportsImages)),
       ...plan.catalog.models.filter(m => m.slug.includes('::')).map(entry => {
-        for (const provider of plan.providers) {
+        for (const provider of providers) {
           const model = provider.models.find(m => codexModelId(provider.id, m.model) === entry.slug);
           if (model) return codexApiMetadata(compatibleCatalogModel(entry), provider, model);
         }
         return compatibleCatalogModel(entry);
       }),
     ] };
-    if (equal(catalog, this.clients.codex.catalog)) return false;
+    if (equal(catalog, plan.catalog) && equal(providers, plan.providers)) return false;
     this.checkFiles('codex'); this.config.preflightDetach();
     const after = JSON.stringify(catalog, null, 2), before = read(this.config.catalog)?.toString() ?? null;
-    this.commit({ ...this.clients, codex: { ...this.clients.codex, catalog } },
+    this.commit({ ...this.clients, codex: { ...plan, catalog, providers } },
       [{file:this.config.catalog,before,after}]);
     return true;
   }

@@ -13,10 +13,16 @@ function localHour(value) {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.getHours() : null;
 }
+function usageWindow(now = Date.now()) {
+  const earliest = new Date(now);
+  earliest.setDate(earliest.getDate() - 364);
+  return { from: dayKey(earliest), to: dayKey(now),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
 function normalized(input, output, cacheRead, cacheWrite, reasoning, includesCache = false) {
   cacheRead = num(cacheRead); cacheWrite = num(cacheWrite);
   input = num(input) + (includesCache ? 0 : cacheRead + cacheWrite);
   return { input, output: num(output), cacheRead: Math.min(input, cacheRead),
     cacheWrite: Math.min(Math.max(0, input - cacheRead), cacheWrite), reasoning: Math.min(num(output), num(reasoning)) };
 }
-module.exports = { hash, known, num, label, dayKey, localHour, normalized };
+module.exports = { hash, known, num, label, dayKey, localHour, normalized, usageWindow };

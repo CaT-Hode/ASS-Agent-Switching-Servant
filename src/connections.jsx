@@ -271,7 +271,7 @@ function ConnectionChangeDialog({ request, state, onClose, onComplete }) {
       const windows = plan.sessions.length
         ? `并关闭 ${plan.sessions.length} 个由 ASS 启动的窗口`
         : "";
-      warning = `将恢复接口配置${windows}${plan.stopService ? "，停止路由服务" : ""}。${restart || close ? "请先结束任务。" : "请先结束任务，并退出自行启动的客户端。"}`;
+      warning = `将恢复接口配置${windows}${plan.stopService ? "，停止路由服务" : ""}。${request.scope === "codex" || restart || close ? "请先结束任务。" : "请先结束任务，并退出自行启动的客户端。"}`;
     }
   }
   async function commit() {
@@ -352,7 +352,7 @@ function ConnectionChangeDialog({ request, state, onClose, onComplete }) {
         恢复接入会选中 ASS 的桌面配置。其他第三方配置会保留，断开 ASS 接入后恢复此前的选择。
       </p>}
       <ClientProcessChoice plan={restartPlan} value={processMode} onChange={setProcessMode} disabled={busy} />
-      {plan?.restoreSessions > 0 && <p className="connection-repair-note">断开接入时将恢复 {plan.restoreSessions} 个对话的官方模型绑定。请先关闭 Codex，或选择强制关闭 / 重启。</p>}
+      {plan?.restoreSessions > 0 && <p className="connection-repair-note">Codex 关闭时会尝试恢复 {plan.restoreSessions} 个对话的官方模型绑定。Codex 仍开着也可以断开，已有对话会保留当前绑定。</p>}
       <footer>
         <DialogButton
           data-autofocus

@@ -14,7 +14,7 @@ import {
 } from "./icons.jsx";
 import { DialogButton, Modal, ProviderEditor } from "./editors.jsx";
 import { AssButton } from "./ass-button.jsx";
-import { ModelEditor } from "./model-editor.jsx";
+import { ModelEditor, ModelImageSwitch } from "./model-editor.jsx";
 import { GlassSearchField, GlassTextField } from "./glass-text-field.jsx";
 import { GlassSelect } from "./vendor/liquid-glass/glass-select";
 import { GlassFormSelect } from "./glass-form-select.jsx";
@@ -54,6 +54,8 @@ const number = (value) =>
   value != null && value !== "" && Number.isFinite(Number(value))
     ? Number(value).toLocaleString("zh-CN")
     : "未知";
+const templateSupportsImages = state => (state.officialModels?.find(model => model.model === 'gpt-6-astra') ||
+  state.officialModels?.[0])?.nativeSupportsImages === true;
 function capabilityText(state, p, m) {
   const d =
     state.providerModels?.[p.id]?.models.find((item) => item.model === m.model)
@@ -378,6 +380,8 @@ const InlineModel = memo(function InlineModel({
             />
             启用
           </label>
+          <ModelImageSwitch model={value} templateSupportsImages={templateSupportsImages(state)} disabled={disabled}
+            onChange={enabled => update("supportsImages", enabled)} />
           <span>{value.efforts.join(" · ")}</span>
           <ModelProtocolBadges provider={p} model={model} state={state} />
           <span
@@ -879,6 +883,7 @@ export function Providers({
       {editor && (
         <ModelEditor
           {...editor}
+          templateSupportsImages={templateSupportsImages(state)}
           className="provider-side-dialog"
           capabilities={
             editor.model && (

@@ -78,8 +78,8 @@ function validField(e) {
 }
 function modelConfig(model) {
   // Smart model rules retain ZCode's model/protocol-specific request mappings.
-  // Only overwrite ASS-managed context/output limits and available effort levels.
-  return { enabled: true, properties: { contextWindow: model.contextWindow }, optionSpecs: {
+  return { enabled: true, properties: { contextWindow: model.contextWindow,
+    ...(typeof model.supportsImages === 'boolean' ? { inputFormat: { supportsImage: model.supportsImages } } : {}) }, optionSpecs: {
     maxOutputTokens: { max: model.maxOutputTokens },
     reasoningLevel: model.efforts.length ? { values: model.efforts }
       : { values: ["disabled"], map: "{}" },

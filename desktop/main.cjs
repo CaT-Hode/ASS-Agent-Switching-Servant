@@ -1025,7 +1025,6 @@ function showWindow() {
   }
   if (window) {
     window.show();
-    window.focus();
     return;
   }
   window = new BrowserWindow({
@@ -1035,10 +1034,12 @@ function showWindow() {
     minHeight: 740,
     title: "ASS · 模型随你切",
     backgroundColor: windowChrome().color,
+    show: false,
     autoHideMenuBar: true,
     ...(process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: false } : {}),
     ...parkedBounds,
   });
+  window.once("ready-to-show", function () { this.show(); });
   window.loadFile(path.join(__dirname, "../dist/index.html"));
   window.on("show", push);
   window.on("restore", push);

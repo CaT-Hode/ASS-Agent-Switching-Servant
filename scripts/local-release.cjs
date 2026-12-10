@@ -159,10 +159,6 @@ function validatePackage(ctx, packageDir, expectedVersion = ctx.version) {
   return { packageDir, version: metadata.version, packageName: metadata.name };
 }
 
-function canonicalPath(file, fsApi = fs) {
-  try { return fsApi.realpathSync.native ? fsApi.realpathSync.native(file) : fsApi.realpathSync(file); }
-  catch (_) { return path.resolve(file); }
-}
 function inspectCurrent(ctx) {
   const stat = lstatMaybe(ctx.current, ctx.fsApi);
   if (!stat) return { exists: false, target: null };
@@ -180,15 +176,13 @@ function assertCurrentTarget(ctx) {
   return validatePackage(ctx, ctx.targetPackage, ctx.version);
 }
 
-function shortcutSpec(ctx, options = {}) {
-  const directory = options.keepRunning ? ctx.targetPackage : ctx.current;
+function shortcutSpec(ctx) {
+  const directory = ctx.targetPackage;
   const target = path.join(directory, "ASS.exe");
   return {
     path: ctx.shortcut,
     targetPath: target,
     workingDirectory: directory,
-    // A concrete version changes the icon cache key on every update while the
-    // launch target remains stable. Never read the cached current/EXE icon.
     iconLocation: `${path.join(ctx.targetPackage, 'resources', 'ass.ico')},0`,
     description: "ASS",
     appUserModelId: "local.ass.desktop",
@@ -381,67 +375,42 @@ function buildPlan(ctx, options = {}) {
   assertReleaseRoot(ctx);
   const current = inspectCurrent(ctx);
   const target = assertCurrentTarget(ctx);
-  const shortcut = shortcutSpec(ctx, options);
+  const shortcut = shortcutSpec(ctx);
   const shortcutReader = ctx.osApi.shortcutProbe || ((file) => shortcutProbeDefault(file, ctx));
   const existingShortcut = shortcutReader(ctx.shortcut, ctx);
   ownedShortcut(ctx, existingShortcut);
   let pruneData = { candidates: [], unknown: [] };
   if (prune) pruneData = collectPruneCandidates(ctx);
-  const packageDirs = current.exists && !samePath(current.target, ctx.targetPackage) ? [current.target] : [];
-  for (const item of pruneData.candidates) packageDirs.push(path.join(item.versionDir, "ASS-win32-x64"));
-  let running = [], preservedProcesses = [];
-  if (options.keepRunning) {
-    // Never rebind a path from which a live Electron can lazily load modules.
-    // Only future launch entries change, pinned to the validated new package.
-    preservedProcesses = processProbe(ctx, [...packageDirs.map(dir => path.join(dir, "ASS.exe")), path.join(ctx.current, "ASS.exe")]);
-  } else {
-    try { assertNoRunning(ctx, packageDirs); }
+  const legacyPaths = current.exists ? [path.join(ctx.current, "ASS.exe"), path.join(current.target, "ASS.exe")] : [];
+  const legacyProcesses = legacyPaths.length ? processProbe(ctx, legacyPaths) : [];
+  let running = [];
+  if (pruneData.candidates.length) {
+    try { assertNoRunning(ctx, pruneData.candidates.map(item => path.join(item.versionDir, "ASS-win32-x64"))); }
     catch (e) { running = [e.message]; }
   }
   return {
     mode: "plan", prune, version: ctx.version,
-    activation: options.keepRunning ? "next-launch" : "current", preservedProcesses,
-    releaseRoot: ctx.releaseRoot, targetPackage: ctx.targetPackage, current: ctx.current,
-    currentLink: current.exists ? "owned" : "missing", targetMetadata: target,
+    activation: "next-launch",
+    releaseRoot: ctx.releaseRoot, targetPackage: ctx.targetPackage, targetMetadata: target,
+    legacyCurrent: current.exists ? { path: ctx.current, target: current.target, running: legacyProcesses } : null,
     shortcut: { ...shortcut, existing: existingShortcut },
     prune: pruneData,
     running,
     actions: [
-      options.keepRunning || current.exists && samePath(canonicalPath(ctx.current, ctx.fsApi), ctx.targetPackage) ? "keep release/current junction" : "create/update release/current junction",
-      shortcutMatches(existingShortcut, shortcut) ? "keep ASS.lnk" : options.keepRunning ? "write version-pinned ASS.lnk for next launch" : "write current-based ASS.lnk with app identity",
+      shortcutMatches(existingShortcut, shortcut) ? "keep ASS.lnk" : "write version-pinned ASS.lnk for next launch",
+      ...(current.exists ? [legacyProcesses.length ? "retain legacy release/current while in use" : "remove legacy release/current junction"] : []),
       ...pruneData.candidates.map(item => `remove ${path.relative(ctx.root, item.path)}`),
     ],
   };
 }
 
-function removeOwnedLink(ctx, file) {
-  const stat = lstatMaybe(file, ctx.fsApi);
-  if (!stat) return;
-  if (!isLink(stat)) throw new Error(`refusing to remove non-junction: ${file}`);
-  ctx.fsApi.unlinkSync(file);
-}
-function createJunctionDefault(link, target, ctx) {
-  ctx.fsApi.symlinkSync(target, link, "junction");
-}
-function replaceCurrent(ctx) {
-  const old = inspectCurrent(ctx);
-  if (old.exists && samePath(old.target, ctx.targetPackage)) return { changed: false, old };
-  const temp = path.join(ctx.releaseRoot, `.current-${process.pid}-${Date.now()}`);
-  const create = ctx.osApi.createJunction || ((link, target) => createJunctionDefault(link, target, ctx));
-  const rename = ctx.osApi.rename || ((a, b) => ctx.fsApi.renameSync(a, b));
-  const remove = ctx.osApi.removeLink || ((file) => removeOwnedLink(ctx, file));
-  create(temp, ctx.targetPackage, ctx);
-  try {
-    if (exists(ctx.current, ctx.fsApi)) remove(ctx.current, ctx);
-    rename(temp, ctx.current, ctx);
-    return { changed: true, old };
-  } catch (e) {
-    try { if (exists(temp, ctx.fsApi)) remove(temp, ctx); } catch (_) {}
-    if (old.exists && !exists(ctx.current, ctx.fsApi)) {
-      try { create(ctx.current, old.target, ctx); } catch (_) {}
-    }
-    throw new Error(`cannot update release/current junction; rollback attempted: ${e.message}`);
-  }
+function retireLegacyCurrent(ctx) {
+  const current = inspectCurrent(ctx);
+  if (!current.exists) return "missing";
+  const paths = [path.join(ctx.current, "ASS.exe"), path.join(current.target, "ASS.exe")];
+  if (processProbe(ctx, paths).length) return "in-use";
+  ctx.fsApi.unlinkSync(ctx.current);
+  return "removed";
 }
 function writeShortcutDefault(spec, ctx) {
   if (process.platform !== "win32") throw new Error(`cannot write Windows shortcut on ${process.platform}`);
@@ -510,36 +479,14 @@ function shortcutMatches(existing, spec) {
     && (existing.appUserModelId || existing.AppUserModelId) === spec.appUserModelId
     && !(existing.arguments || existing.Arguments));
 }
-function executeInstall(ctx, options = {}) {
+function executeInstall(ctx, options = {}, registerBrand) {
   const plan = buildPlan(ctx, options);
   if (plan.running.length) throw new Error(plan.running[0]);
-  const oldCurrent = inspectCurrent(ctx);
-  if (options.keepRunning) {
-    if (!shortcutMatches(plan.shortcut.existing, plan.shortcut)) writeShortcut(ctx, plan.shortcut);
-    const reader = ctx.osApi.shortcutProbe || ((file) => shortcutProbeDefault(file, ctx));
-    if (!shortcutMatches(reader(ctx.shortcut, ctx), plan.shortcut)) throw Error("ASS shortcut readback mismatch");
-    const after = inspectCurrent(ctx);
-    if (oldCurrent.exists !== after.exists || oldCurrent.exists && !samePath(oldCurrent.target, after.target))
-      throw Error("release/current changed concurrently; running runtime was not modified by this installer");
-    return { ...plan, mode: "install", installed: true, currentPreserved: true,
-      activeRuntimeReplaced: false, nextLaunchExecutable: plan.shortcut.targetPath };
-  }
-  const replacement = replaceCurrent(ctx);
-  let shortcutCommitted = false;
-  try {
-    if (!shortcutMatches(plan.shortcut.existing, plan.shortcut)) writeShortcut(ctx, plan.shortcut);
-    shortcutCommitted = true;
-    const reader = ctx.osApi.shortcutProbe || ((file) => shortcutProbeDefault(file, ctx));
-    if (!shortcutMatches(reader(ctx.shortcut, ctx), plan.shortcut)) throw new Error("ASS shortcut readback mismatch; pruning aborted");
-  } catch (e) {
-    if (replacement.changed && !shortcutCommitted) {
-      try {
-        removeOwnedLink(ctx, ctx.current);
-        if (oldCurrent.exists) ctx.fsApi.symlinkSync(oldCurrent.target, ctx.current, "junction");
-      } catch (rollback) { throw new Error(`${e.message}; junction rollback failed: ${rollback.message}`); }
-    }
-    throw e;
-  }
+  if (!shortcutMatches(plan.shortcut.existing, plan.shortcut)) writeShortcut(ctx, plan.shortcut);
+  const reader = ctx.osApi.shortcutProbe || ((file) => shortcutProbeDefault(file, ctx));
+  if (!shortcutMatches(reader(ctx.shortcut, ctx), plan.shortcut)) throw Error("ASS shortcut readback mismatch");
+  const brand = registerBrand?.();
+  const legacyCurrentStatus = registerBrand || process.platform !== 'win32' ? retireLegacyCurrent(ctx) : 'deferred';
   // Installation is committed. Never roll back to a package after pruning starts.
   if (options.prune) {
     assertNoRunning(ctx, plan.prune.candidates.filter(item => item.type === "package").map(item => item.path));
@@ -549,7 +496,8 @@ function executeInstall(ctx, options = {}) {
       if (stat && stat.isDirectory() && !isLink(stat) && ctx.fsApi.readdirSync(dir).length === 0) ctx.fsApi.rmdirSync(dir);
     }
   }
-  return { ...plan, mode: "install", installed: true };
+  return { ...plan, mode: "install", installed: true, nextLaunchExecutable: plan.shortcut.targetPath,
+    activeRuntimeReplaced: false, legacyCurrentStatus, ...(brand ? { brand } : {}) };
 }
 
 function prePackageGuard(options = {}) {
@@ -578,24 +526,25 @@ function parseArgs(argv = process.argv.slice(2)) {
 function usage() {
   return "Usage: node scripts/local-release.cjs [plan|install] [--prune | --keep-running] [--json]";
 }
-function windowsBrandSpec(ctx, options = {}) {
-  return { ReleaseRoot: ctx.releaseRoot, Executable: shortcutSpec(ctx, options).targetPath,
+function windowsBrandSpec(ctx) {
+  return { ReleaseRoot: ctx.releaseRoot, Executable: shortcutSpec(ctx).targetPath,
     Icon: path.join(ctx.targetPackage, 'resources', 'ass.ico'), AppId: 'local.ass.desktop' };
 }
 function refreshShortcutIcon(ctx) {
   // Safe even while ASS routes requests: only replace its already-owned link.
   assertReleaseRoot(ctx); assertCurrentTarget(ctx);
-  const current = inspectCurrent(ctx);
-  if (!current.exists || !samePath(current.target, ctx.targetPackage)) throw Error('ASS icon refresh must match the installed version');
   const read = ctx.osApi.shortcutProbe || ((file) => shortcutProbeDefault(file, ctx));
-  ownedShortcut(ctx, read(ctx.shortcut, ctx));
-  const spec = shortcutSpec(ctx); writeShortcut(ctx, spec);
+  const spec = shortcutSpec(ctx), installed = read(ctx.shortcut, ctx);
+  ownedShortcut(ctx, installed);
+  if (!installed || !samePath(installed.targetPath || installed.TargetPath || '', spec.targetPath))
+    throw Error('ASS icon refresh must match the installed version');
+  writeShortcut(ctx, spec);
   if (!shortcutMatches(read(ctx.shortcut, ctx), spec)) throw Error('ASS shortcut icon readback mismatch');
   registerWindowsBrand(ctx);
   return { updated: true, shortcut: spec.path, icon: spec.iconLocation };
 }
-function registerWindowsBrand(ctx, options = {}) {
-  const spec = windowsBrandSpec(ctx, options);
+function registerWindowsBrand(ctx) {
+  const spec = windowsBrandSpec(ctx);
   if (!ctx.fsApi.existsSync(spec.Icon)) throw Error('Packaged ASS icon is missing');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'windows-brand-registration.ps1')],
     { encoding: 'utf8', windowsHide: true, env: { ...ctx.env, ASS_BRAND_SPEC: JSON.stringify(spec) } });
@@ -606,8 +555,8 @@ function main(argv = process.argv.slice(2), options = {}) {
   const args = parseArgs(argv);
   if (args.help) { console.log(usage()); return { help: true }; }
   const ctx = makeContext(options);
-  const result = args.command === "install" ? executeInstall(ctx, args) : buildPlan(ctx, args);
-  if (args.command === 'install' && process.platform === 'win32') result.brand = registerWindowsBrand(ctx, args);
+  const registerBrand = process.platform === 'win32' ? () => registerWindowsBrand(ctx) : undefined;
+  const result = args.command === "install" ? executeInstall(ctx, args, registerBrand) : buildPlan(ctx, args);
   console.log(JSON.stringify(result, null, args.json ? 2 : 0));
   return result;
 }

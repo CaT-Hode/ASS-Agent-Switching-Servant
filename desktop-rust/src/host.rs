@@ -434,7 +434,17 @@ fn window_request(app: &AppHandle, method: &str, input: &Value) -> Reply {
     let event = match method {
         "window-state" => None,
         "window-show" => {
+            if window.is_minimized().map_err(as_text)? {
+                window.unminimize().map_err(as_text)?;
+                send_window_event(&window, "restore");
+            }
+            if window.label() == "widget" {
+                window.set_always_on_top(true).map_err(as_text)?;
+            }
             window.show().map_err(as_text)?;
+            if flag(input, "focus", window.label() == "main") {
+                window.set_focus().map_err(as_text)?;
+            }
             Some("show")
         }
         "window-focus" => {

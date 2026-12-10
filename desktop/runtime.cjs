@@ -130,7 +130,7 @@ class BrowserWindow extends EventEmitter {
   setContentSize(width, height) { this.#apply('resize', { width, height }, { width, height }); }
   getPosition() { return [this.state.x, this.state.y]; }
   getContentSize() { return [this.state.width, this.state.height]; }
-  show() { this.#apply('show', {}, { visible: true }); }
+  show() { this.#apply('show', { focus: true }, { visible: true }); }
   showInactive() { this.#apply('show', { focus: false }, { visible: true }); }
   focus() { this.#apply('focus'); }
   hide() { this.#apply('hide', {}, { visible: false, focused: false }); }

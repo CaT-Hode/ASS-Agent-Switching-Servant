@@ -8,7 +8,7 @@ $iconRelative = $icon.Substring([Math]::Min($icon.Length, $releaseRoot.Length + 
 $ownedIcon = $icon.StartsWith($releaseRoot + '\', [StringComparison]::OrdinalIgnoreCase) -and
     ($iconRelative -match '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\\ASS-win32-x64\\resources\\ass\.ico$')
 $pinnedExe = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($icon))) 'ASS.exe'
-$ownedExe = $exe -eq "$releaseRoot\current\ASS.exe" -or $exe -eq $pinnedExe
+$ownedExe = $exe -eq $pinnedExe
 if (!$ownedExe -or !$ownedIcon -or
     !(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $icon -PathType Leaf)) {
     throw 'Unexpected or missing ASS executable/icon'

@@ -28,7 +28,7 @@ function searchArguments(raw) {
 }
 // Convert client-executed custom/namespace tools to JSON functions. The proxy
 // never executes them; restore the exact client tool identity on the way back.
-function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = false } = {}) {
+function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = false, replayClientSearch = false } = {}) {
   const mapping = new Map(), names = new Map(), unqualified = new Map(), tools = [];
   const input = Array.isArray(body.input) ? body.input : null;
   const searchOutputs = new Map();
@@ -37,9 +37,9 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
   const aliasKey = (name, custom) => JSON.stringify([name, custom]);
   const wireNameFor = (namespace, name, custom) => namespace || custom
     ? "ass_" + createHash("sha256").update(key(namespace, name)).digest("hex").slice(0, 32) : name;
-  function add(tool, namespace, carried) {
+  function add(tool, namespace, carried, expose = true) {
     if (tool.type === "namespace") {
-      for (const nested of tool.tools || []) add(nested, namespace ? namespace + "." + tool.name : tool.name, carried);
+      for (const nested of tool.tools || []) add(nested, namespace ? namespace + "." + tool.name : tool.name, carried, expose);
       return;
     }
     if (clientToolSearch && tool.type === 'tool_search') {
@@ -47,7 +47,7 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
       searchTool ??= tool;
       return;
     }
-    if (!["custom", "function"].includes(tool.type)) { tools.push(tool); return; }
+    if (!["custom", "function"].includes(tool.type)) { if (expose) tools.push(tool); return; }
     const original = { name: tool.name, ...(namespace ? { namespace } : {}), custom: tool.type === "custom" };
     if (!original.custom && encodeArrayArguments && hasArraySchema(tool.parameters)) original.jsonArguments = true;
     const wireName = wireNameFor(namespace, tool.name, original.custom);
@@ -60,6 +60,7 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
     mapping.set(wireName, original); names.set(identity, wireName);
     const alias = aliasKey(tool.name, original.custom);
     unqualified.set(alias, unqualified.has(alias) ? null : wireName);
+    if (!expose) return;
     tools.push(original.custom || original.jsonArguments ? { type: "function", name: wireName,
       description: [tool.description, original.custom ? "Pass the complete raw tool input as the input string."
         : "Pass the complete JSON object of tool arguments as the input string. Arguments JSON schema: " + JSON.stringify(tool.parameters),
@@ -69,14 +70,15 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
       : { ...tool, name: wireName });
   }
   for (const tool of body.tools || []) add(tool, tool.namespace);
-  if (clientToolSearch) {
+  const translateSearchHistory = clientToolSearch || replayClientSearch;
+  if (translateSearchHistory) {
     // Build the complete identity map before replaying earlier calls. Codex can
     // carry the same discovered tools in multiple input items across turns.
     for (const item of input || []) {
       if (!['additional_tools', 'tool_search_output'].includes(item.type)) continue;
       if (item.type === 'tool_search_output') requireClientSearch(item);
       const carried = new Set();
-      for (const tool of item.tools || []) add(tool, tool.namespace, carried);
+      for (const tool of item.tools || []) add(tool, tool.namespace, carried, clientToolSearch);
       if (item.type === 'tool_search_output') searchOutputs.set(item, [...carried]);
     }
     const occupied = new Set((input || []).filter(item => item.type === 'function_call' && !item.namespace).map(item => item.name));
@@ -97,7 +99,7 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
       arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {}) };
   }
   function convertItem(item) {
-    if (clientToolSearch && ['tool_search_call', 'tool_search_output'].includes(item.type)) return convertSearchItem(item);
+    if (translateSearchHistory && ['tool_search_call', 'tool_search_output'].includes(item.type)) return convertSearchItem(item);
     if (item.type === "custom_tool_call_output") return { ...item, type: "function_call_output" };
     if (!["function_call", "custom_tool_call"].includes(item.type)) return item;
     const custom = item.type === "custom_tool_call";

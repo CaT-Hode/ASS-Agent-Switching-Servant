@@ -84,9 +84,7 @@ function upstreamRequestId(headers, secrets = []) {
     if (/^[A-Za-z0-9._:-]{1,128}$/.test(safe)) return safe;
   }
 }
-function summarizeUpstreamError(sample, status, contentType = '', secrets = []) {
-  const text = redact(sample, secrets);
-  let message = '上游返回 HTTP ' + status;
+function upstreamErrorValues(text) {
   const values = [];
   try {
     values.push(JSON.parse(text));
@@ -97,6 +95,12 @@ function summarizeUpstreamError(sample, status, contentType = '', secrets = []) 
       try { values.push(JSON.parse(data)); } catch {}
     }
   }
+  return values;
+}
+function summarizeUpstreamError(sample, status, contentType = '', secrets = []) {
+  const text = redact(sample, secrets);
+  let message = '上游返回 HTTP ' + status;
+  const values = upstreamErrorValues(text);
   const diagnostic = classifyFailure(null, { httpStatus: status, contentType,
     body: values.find(value => value?.error || value?.response?.error || value?.detail) ?? values[0] ?? text });
   for (const value of values) {
@@ -151,5 +155,5 @@ async function forwardErrorBody(response, write, secrets = []) {
 
 module.exports = {
   officialRequestHeaders, upstreamResponseHeaders, upstreamRequestId,
-  summarizeUpstreamError, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest,
+  summarizeUpstreamError, upstreamErrorValues, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest,
 };

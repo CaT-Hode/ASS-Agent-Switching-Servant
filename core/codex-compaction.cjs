@@ -49,7 +49,7 @@ class CodexCompaction {
     const triggers = body.input.filter(item => item?.type === 'compaction_trigger');
     if (triggers.length !== 1 || body.input.at(-1)?.type !== 'compaction_trigger' || body.previous_response_id)
       throw fail('压缩需要完整历史和唯一的末尾 compaction_trigger，未替换上下文', 400);
-    const input = body.input.slice(0, -1).filter(item => item?.type !== 'reasoning').map(item => {
+    const input = body.input.slice(0, -1).filter(item => !['reasoning', 'configuration_update', 'additional_tools'].includes(item?.type)).map(item => {
       if (item?.type === 'compaction' || item?.role) return item;
       // Summarization needs the full evidence, not callable declarations. Turn
       // tool history into data messages so removed/deferred tools, hosted tools

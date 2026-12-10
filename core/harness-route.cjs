@@ -150,28 +150,29 @@ async function forwardHarness(router, req, res) {
     res.on("close", () => {
       if (!res.writableFinished) controller.abort();
     });
-    const upstreamBody = JSON.stringify(
-      route.chatAdapted ? chatUpstreamRequest(body, m, protocol)
+    const upstreamBody = route.chatAdapted ? chatUpstreamRequest(body, m, protocol)
         : route.adapted
         ? messagesRequest(body, m, protocol)
         : protocol === "anthropic"
           ? normalizeMessages(body)
           : protocol === "openai-chat" && route.stream && body.stream_options?.include_usage === undefined
             ? { ...body, stream_options: { ...(body.stream_options || {}), include_usage: true } }
-            : body,
-    );
+            : body;
     failureLayer = 'network';
-    const upstreamResponse = await router.fetch(
+    const send = requestBody => router.fetch(
       route.url,
       {
         method: "POST",
         headers,
-        body: upstreamBody,
+        body: JSON.stringify(requestBody),
         redirect: "error",
         credentials: "omit",
         signal: controller.signal,
       },
       p.network,
+    );
+    const { response: upstreamResponse, sample: compatibilityError } = await router.protocolCompatibility.send(
+      upstreamBody, send, { provider: p, url: route.url, protocol, signal: controller.signal },
     );
     const response = metrics.observe(upstreamResponse, controller.signal);
     httpStatus = response.status;
@@ -179,7 +180,7 @@ async function forwardHarness(router, req, res) {
     upstreamId = upstreamRequestId(response.headers, secrets);
     if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
     if (!response.ok) {
-      upstreamFailure = await responseFailure(response, { signal: controller.signal });
+      upstreamFailure = await responseFailure(response, { signal: controller.signal, sample: compatibilityError });
       throw Object.assign(
         new Error(
           "上游返回 HTTP " + response.status + "；请检查账户、模型和协议",

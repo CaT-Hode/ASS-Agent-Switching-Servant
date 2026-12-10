@@ -129,9 +129,12 @@ async function runAgyUpstream(router, req, res, { prepare, send, formatError, se
 
     const url = protocolEndpoint(provider, protocol);
     failureLayer = "network";
-    const upstream = await router.fetch(url, {
-      method: "POST", headers, body: JSON.stringify(body), signal, redirect: "error", credentials: "omit",
+    const sendRequest = requestBody => router.fetch(url, {
+      method: "POST", headers, body: JSON.stringify(requestBody), signal, redirect: "error", credentials: "omit",
     }, provider.network);
+    const { response: upstream, sample: compatibilityError } = await router.protocolCompatibility.send(
+      body, sendRequest, { provider, url, protocol, signal },
+    );
     armTimeout();
     const response = metrics.observe(upstream, signal, armTimeout);
     httpStatus = response.status;
@@ -139,7 +142,7 @@ async function runAgyUpstream(router, req, res, { prepare, send, formatError, se
     upstreamId = upstreamRequestId(response.headers, secrets);
     if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
     if (!response.ok) {
-      const sample = await forwardErrorBody(response, () => {}, secrets);
+      const sample = compatibilityError ?? await forwardErrorBody(response, () => {}, secrets);
       const summary = summarizeUpstreamError(sample, response.status, response.headers.get("content-type"), secrets);
       upstreamFailure = summary.diagnostic;
       throw Object.assign(Error(summary.message), { status: response.status, code: "upstream_http_error" });

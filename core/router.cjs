@@ -21,6 +21,7 @@ const { woyaoGemini, mifyTeamGemini } = require('./gemini-compat.cjs');
 const { diagnosticError, requestFailure, responseFailure, errorSample } = require('./diagnostic-failure.cjs');
 const { CodexCompaction, requested: compactionRequested } = require('./codex-compaction.cjs');
 const { CodexReasoning } = require('./codex-reasoning.cjs');
+const { ProtocolCompatibility, withoutInputItem } = require('./protocol-compat.cjs');
 const { officialRequestHeaders, upstreamResponseHeaders, upstreamRequestId,
   summarizeUpstreamError, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest } = require('./http-passthrough.cjs');
 // The stable OpenAI provider can use native ChatGPT/API credentials or an ASS
@@ -91,24 +92,9 @@ function routeFor(body, state, suffix = "") {
       { status: 400 },
     );
   const updated = { ...(suffix ? body : withOutputLimit(body, m, 'openai-responses')), model: m.model };
-  // Codex can add OpenAI output-token replay on the built-in provider even
-  // when ASS routes the resolved model to a MiMo Responses gateway.
-  if (!suffix && m.wireApi === 'openai-responses' && /(?:^|\/)mimo-/i.test(m.model) &&
-      Array.isArray(updated.include) && updated.include.includes('output.encrypted_content')) {
-    const include = updated.include.filter(item => item !== 'output.encrypted_content');
-    if (include.length) updated.include = include;
-    else delete updated.include;
-  }
-  if (updated.reasoning?.effort)
-    updated.reasoning = {
-      ...updated.reasoning,
-      effort: normalizeEffort(updated.reasoning.effort),
-    };
-  else
-    updated.reasoning = {
-      ...(updated.reasoning || {}),
-      effort: normalizeEffort(m.defaultEffort),
-    };
+  const historyEffort = Array.isArray(updated.input)
+    ? updated.input.findLast(item => item?.type === 'configuration_update')?.reasoning?.effort : undefined;
+  updated.reasoning = { ...updated.reasoning, effort: normalizeEffort(updated.reasoning?.effort || historyEffort || m.defaultEffort) };
   return {
     source: p.name,
     url: protocolEndpoint(p, m.wireApi, suffix),
@@ -144,6 +130,7 @@ class Router {
     this.onAgyMcp = onAgyMcp;
     this.compaction = new CodexCompaction(compactionCrypto);
     this.reasoning = new CodexReasoning(compactionCrypto);
+    this.protocolCompatibility = new ProtocolCompatibility();
     this.searchRejections = new Map();
     this.requests = new Map();
     this.server = null;
@@ -482,12 +469,17 @@ class Router {
       // This gateway drops array-schema items before reaching Vertex. Keep the
       // native function contract in a JSON string and restore it for Codex.
       const encodeArrayArguments = mifyGemini && route.model?.codexToolMode !== 'native';
+      const standardTools = route.official ? portable.body : withoutInputItem(portable.body, 'additional_tools');
       const nativeToolBridge = route.protocol === 'openai-responses' &&
-        (encodeArrayArguments || needsResponsesToolBridge(route.provider, route.body, route.model));
+        (encodeArrayArguments || needsResponsesToolBridge(route.provider, standardTools, route.model));
       const clientToolSearch = client === 'codex' && !route.official && route.protocol === 'openai-chat' &&
         route.model.codexToolSearch === true && !compacting;
+      const bridgeBody = route.protocol !== 'openai-responses'
+        ? withoutInputItem(clientToolSearch ? portable.body : standardTools, 'configuration_update') : standardTools;
+      const replayClientSearch = route.protocol !== 'openai-responses' && Array.isArray(bridgeBody.input) &&
+        bridgeBody.input.some(item => ['tool_search_call', 'tool_search_output'].includes(item?.type));
       const bridge = route.protocol !== "openai-responses" || nativeToolBridge
-        ? toolBridge(portable.body, { encodeArrayArguments, clientToolSearch }) : null;
+        ? toolBridge(bridgeBody, { encodeArrayArguments, clientToolSearch, replayClientSearch }) : null;
       const reasoningView = route.protocol === 'openai-responses' && nativeDeepSeek(route.provider) ? this.reasoning.view() : null;
       const originalRequest =
         route.protocol === "openai-responses"
@@ -510,20 +502,26 @@ class Router {
         if (!res.writableFinished) controller.abort();
       });
       failureLayer = 'network';
-      const send = requestBody => this.fetch(
-        route.url,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify(requestBody),
-          signal: controller.signal,
-          redirect: "error",
-          credentials: "omit",
-        },
-        route.network,
-      );
-      let upstreamResponse = await send(request);
-      armTimeout(true);
+      const send = async requestBody => {
+        const response = await this.fetch(
+          route.url,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(requestBody),
+            signal: controller.signal,
+            redirect: "error",
+            credentials: "omit",
+          },
+          route.network,
+        );
+        armTimeout(true);
+        return response;
+      };
+      const sendCompatible = requestBody => this.protocolCompatibility.send(requestBody, send, {
+        provider: route.provider, url: route.url, protocol: route.protocol, codex: client === 'codex', signal: controller.signal,
+      });
+      let { response: upstreamResponse, sample: compatibilityError } = await sendCompatible(request);
       let upstreamError;
       // Reissue only an explicit tool-type rejection received before generation.
       // Keep the original diagnostic when the error has a different cause.
@@ -531,7 +529,7 @@ class Router {
         httpStatus = upstreamResponse.status;
         failureLayer = 'upstream';
         upstreamId = upstreamRequestId(upstreamResponse.headers, secrets);
-        const sample = await errorSample(upstreamResponse, controller.signal);
+        const sample = compatibilityError ?? await errorSample(upstreamResponse, controller.signal);
         controller.signal.throwIfAborted();
         upstreamError = summarizeUpstreamError(sample, httpStatus, upstreamResponse.headers.get('content-type'), secrets);
         const type = rejectedSearchType(sample, upstreamError.message, request.tools);
@@ -547,8 +545,7 @@ class Router {
         httpStatus = null;
         upstreamId = undefined;
         failureLayer = 'network';
-        upstreamResponse = await send(request);
-        armTimeout(true);
+        ({ response: upstreamResponse, sample: compatibilityError } = await sendCompatible(request));
         upstreamError = undefined;
       }
       const response = upstreamResponse.ok ? metrics.observe(upstreamResponse, controller.signal, () => armTimeout(true)) : upstreamResponse;
@@ -558,7 +555,7 @@ class Router {
       if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
       if (!response.ok) {
         if (client === 'diagnostics')
-          throw diagnosticError(await responseFailure(response, { signal: controller.signal }));
+          throw diagnosticError(await responseFailure(response, { signal: controller.signal, sample: compatibilityError }));
         if (route.official) {
           const contentType = response.headers.get('content-type');
           const beginForwarding = type => {
@@ -587,7 +584,7 @@ class Router {
           throw Object.assign(Error(summary.message), { status: response.status, code: 'upstream_http_error' });
         }
         const summary = upstreamError || summarizeUpstreamError(
-          await forwardErrorBody(response, () => {}, secrets), response.status, response.headers.get('content-type'), secrets);
+          compatibilityError ?? await forwardErrorBody(response, () => {}, secrets), response.status, response.headers.get('content-type'), secrets);
         upstreamFailure = summary.diagnostic;
         throw Object.assign(new Error(summary.message), { status: response.status, code: 'upstream_http_error' });
       }

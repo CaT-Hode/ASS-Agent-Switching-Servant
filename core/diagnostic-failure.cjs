@@ -118,9 +118,10 @@ async function errorSample(response, signal) {
     signal?.removeEventListener("abort", cancel); cancel(); reader.releaseLock();
   }
 }
-async function responseFailure(response, { relay = false, signal } = {}) {
-  let body = "";
-  try { body = await errorSample(response, signal); } catch (error) { signal?.throwIfAborted(); }
+async function responseFailure(response, { relay = false, signal, sample } = {}) {
+  let body = sample ?? "";
+  if (sample === undefined)
+    try { body = await errorSample(response, signal); } catch (error) { signal?.throwIfAborted(); }
   if (relay) {
     // Private diagnostic endpoint only. Upstream headers never reach this path.
     if (response.headers.get("x-ass-diagnostic-error") === "1") {

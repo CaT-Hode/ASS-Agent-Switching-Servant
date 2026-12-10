@@ -35,13 +35,18 @@ function needsResponsesToolBridge(provider, body, model) {
 }
 
 function codexApiMetadata(entry, provider, model) {
-  // Responses Lite is an OpenAI backend optimization, not a capability proved
-  // by an API model's name or inherited official template.
-  const portable = { ...entry, use_responses_lite: false };
+  // This HTTP gateway can pass through accepted extensions on existing
+  // requests. Fresh API sessions use ordinary Responses reasoning and context
+  // unless a feature is implemented by the selected adapter.
+  const portable = { ...entry, use_responses_lite: false, prefer_websockets: false,
+    supports_reasoning_effort_updates: false, supports_experimental_context: false,
+    supports_search_tool: false, service_tiers: [], additional_speed_tiers: [] };
+  delete portable.default_service_tier;
+  delete portable.comp_hash;
   if (model?.wireApi === 'openai-chat' && model.codexToolSearch === true)
     return { ...portable, supports_search_tool: true, tool_mode: 'direct' };
   if (model?.wireApi !== 'openai-responses' || !compatibleResponsesTools(provider, model)) return portable;
-  const compatible = { ...portable, prefer_websockets: false, tool_mode: null,
+  const compatible = { ...portable, tool_mode: null,
     apply_patch_tool_type: 'freeform', shell_type: 'shell_command' };
   if (!nativeDeepSeek(provider)) return compatible;
   // Tool-protocol fields from DeepSeek's official Codex integration catalog.

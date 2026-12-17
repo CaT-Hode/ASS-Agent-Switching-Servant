@@ -22,18 +22,27 @@ function contentParts(content, kind) {
   });
   return kind !== "anthropic" && parts.every(c => c.type === "text") ? parts.map(c => c.text).join("\n") : parts;
 }
-function inputMessages(body, kind) {
+function inputMessages(body, kind, replayReasoning) {
   const input =
     typeof body.input === "string"
       ? [{ role: "user", content: body.input }]
       : body.input || [];
   const messages = [];
   const system = [body.instructions || ""];
+  let pendingReasoning = "";
+  const attachPendingReasoning = (message) => {
+    if (pendingReasoning && message.role === "assistant") message.reasoning_content = pendingReasoning;
+    pendingReasoning = "";
+  };
   for (const i of input) {
-    if (i.type === "reasoning") continue;
+    if (i.type === "reasoning") {
+      if (replayReasoning && kind === "openai-chat")
+        pendingReasoning += i.content.filter(part => part.type === "reasoning_text").map(part => part.text).join("");
+      continue;
+    }
     if (i.type === "function_call") {
-      if (kind === "anthropic")
-        messages.push({
+      if (kind === "anthropic") {
+        const message = {
           role: "assistant",
           content: [
             {
@@ -43,9 +52,10 @@ function inputMessages(body, kind) {
               input: JSON.parse(i.arguments || "{}"),
             },
           ],
-        });
-      else
-        messages.push({
+        };
+        messages.push(message);
+      } else {
+        const message = {
           role: "assistant",
           content: null,
           tool_calls: [
@@ -55,8 +65,12 @@ function inputMessages(body, kind) {
               function: { name: i.name, arguments: i.arguments || "{}" },
             },
           ],
-        });
+        };
+        attachPendingReasoning(message);
+        messages.push(message);
+      }
     } else if (i.type === "function_call_output") {
+      pendingReasoning = "";
       if (kind === "anthropic")
         messages.push({
           role: "user",
@@ -83,10 +97,12 @@ function inputMessages(body, kind) {
         system.push(textOf(i.content));
         continue;
       }
-      messages.push({
+      const message = {
         role: i.role === "assistant" ? "assistant" : "user",
         content: contentParts(i.content, kind),
-      });
+      };
+      attachPendingReasoning(message);
+      messages.push(message);
     } else throw new Error(`该协议暂不支持输入类型 ${i.type || "unknown"}`);
   }
   if (kind === "anthropic") {
@@ -108,6 +124,8 @@ function inputMessages(body, kind) {
         previous.content = [previous.content, message.content].flatMap(v => Array.isArray(v) ? v : v ? [{ type: "text", text: v }] : []);
       else previous.content = [previous.content, message.content].filter(Boolean).join("\n") || null;
       if (message.tool_calls) previous.tool_calls = [...(previous.tool_calls || []), ...message.tool_calls];
+      if (message.reasoning_content)
+        previous.reasoning_content = (previous.reasoning_content || "") + message.reasoning_content;
     } else merged.push(message);
   }
   return {
@@ -160,7 +178,7 @@ function selectFunctionTools(tools, choice) {
     throw Object.assign(Error('指定的工具未声明或此接入不支持'), { status: 400 });
   return { tools, choice };
 }
-function convertRequest(body, model, protocol) {
+function convertRequest(body, model, protocol, { replayReasoning = false } = {}) {
   body = portableRequest(body).body;
   if (body.previous_response_id)
     throw new Error("跨协议请求需要完整历史，不支持 previous_response_id");
@@ -187,7 +205,7 @@ function convertRequest(body, model, protocol) {
   });
   const request = {
     model: body.model,
-    ...inputMessages(body, protocol),
+    ...inputMessages(body, protocol, replayReasoning),
     stream: true,
   };
   if (tools.length) request.tools = tools;
@@ -302,6 +320,13 @@ class ResponseEvents {
             arguments: "",
             status: "in_progress",
           }
+        : kind === "reasoning"
+        ? {
+            type: "reasoning",
+            id: "rs_" + crypto.randomBytes(8).toString("hex"),
+            status: "in_progress",
+            content: [{ type: "reasoning_text", text: "" }],
+          }
         : {
             type: "message",
             id: "msg_" + crypto.randomBytes(8).toString("hex"),
@@ -317,7 +342,7 @@ class ResponseEvents {
         item: structuredClone(item),
       }),
     ];
-    if (kind !== "tool")
+    if (kind === "text")
       ev.push(
         this.event("response.content_part.added", {
           item_id: item.id,
@@ -335,6 +360,15 @@ class ResponseEvents {
       return this.event("response.function_call_arguments.delta", {
         item_id: item.id,
         output_index: index,
+        delta: text,
+      });
+    }
+    if (item.type === "reasoning") {
+      item.content[0].text += text;
+      return this.event("response.reasoning_text.delta", {
+        item_id: item.id,
+        output_index: index,
+        content_index: 0,
         delta: text,
       });
     }
@@ -357,6 +391,15 @@ class ResponseEvents {
             item_id: item.id,
             output_index: index,
             arguments: item.arguments,
+          }),
+        );
+      else if (item.type === "reasoning")
+        ev.push(
+          this.event("response.reasoning_text.done", {
+            item_id: item.id,
+            output_index: index,
+            content_index: 0,
+            text: item.content[0].text,
           }),
         );
       else {
@@ -395,7 +438,7 @@ class ResponseEvents {
     return ev;
   }
 }
-async function* translateStream(stream, protocol, model) {
+async function* translateStream(stream, protocol, model, { includeReasoning = false } = {}) {
   const out = new ResponseEvents(model);
   yield* out.start();
   let ended = false,
@@ -449,6 +492,11 @@ async function* translateStream(stream, protocol, model) {
       if (c?.finish_reason) {
         ended = true;
         limited = c.finish_reason === "length";
+      }
+      const reasoning = d?.reasoning_content ?? d?.reasoning;
+      if (includeReasoning && typeof reasoning === "string" && reasoning) {
+        yield* out.add("reasoning", "reasoning");
+        yield out.delta("reasoning", reasoning);
       }
       if (d?.content) {
         yield* out.add("text", "text");

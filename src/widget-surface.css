@@ -5,6 +5,7 @@
   box-shadow: 0 2px 6px #00000048, 0 0 0 .5px #ffffff1a;
   transition: color 240ms ease, box-shadow 240ms ease; }
 .widget-panel[data-glass="false"] { background: #242229; }
+[data-clear-glass] .widget-panel[data-glass] { background: light-dark(#f8fbff88, #201b2b88); }
 .widget-panel[data-theme="dark"] { color-scheme: dark; color: #f0edf6; }
 .widget-panel[data-preview] { user-select: none; }
 .widget-panel [hidden] { display: none; }
@@ -145,7 +146,7 @@
 .widget-heatcell:focus-visible { outline: 1px solid #dfb5fa; outline-offset: -1px; }
 .widget-panel[data-theme="light"] { --heat-current-edge: #168dc2; --heat-current-glow: #168dc260; color-scheme: light; color: #272928;
   box-shadow: 0 2px 6px #0f172a26, 0 .5px 2px #0f172a1c, 0 0 0 .5px #0f172a1f; }
-.widget-panel[data-theme="light"][data-glass="false"] { background: #f3f3f3; }
+.widget-panel[data-theme="light"][data-glass="false"]:not([data-clear-glass] *) { background: #f3f3f3; }
 .widget-panel[data-theme="light"] .widget-request { text-shadow: 0 1px 2px #fff9; }
 .widget-panel[data-theme="light"] :is(.widget-harness,.widget-provider) { color: #334553ef; }
 .widget-panel[data-theme="light"] .widget-tps { color: #155d85; }

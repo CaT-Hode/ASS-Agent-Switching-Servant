@@ -58,6 +58,8 @@ function messagesRequest(body, model, protocol) {
       }
       else if (block.type === "tool_result") input.push({ type: "function_call_output", call_id: block.tool_use_id,
         output: (block.is_error ? "Tool error: " : "") + toolResultText(block, searchCalls, loaded) });
+      else if (message.role === "assistant" && block.type === "thinking" && typeof block.thinking === "string" && block.thinking)
+        input.push({ type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: block.thinking }] });
       else if (!["thinking", "redacted_thinking"].includes(block.type)) throw unsupported(block.type);
     }
   }
@@ -81,7 +83,7 @@ function messagesRequest(body, model, protocol) {
     ...(body.output_config?.effort ? { reasoning: { effort: body.output_config.effort } } : {}),
   };
   if (choice?.disable_parallel_tool_use) request.parallel_tool_calls = false;
-  const converted = protocol === "openai-responses" ? request : convertRequest(request, model, protocol);
+  const converted = protocol === "openai-responses" ? request : convertRequest(request, model, protocol, { replayReasoning: true });
   for (const field of ["temperature", "top_p"]) if (body[field] !== undefined) converted[field] = body[field];
   if (body.stop_sequences?.length && protocol !== 'openai-responses') {
     converted.stop = body.stop_sequences;
@@ -93,49 +95,60 @@ async function* translatedMessages(stream, protocol, model) {
   const usage = { input_tokens: 0, output_tokens: 0 };
   yield { type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { ...usage } } };
   const blocks = new Map(); let index = 0, ended = false, tool = false;
+  const hasRefusal = item => Array.isArray(item?.content) && item.content.some(part => part.type === 'refusal');
+  function* startBlock(key, content) {
+    const block = { index: index++, closed: false, hasDelta: false };
+    blocks.set(key, block);
+    yield { type: "content_block_start", index: block.index, content_block: content };
+  }
+  const toolContent = item => ({ type: "tool_use", id: item.call_id || item.id, name: item.name, input: {} });
   function* finishItem(item) {
-    if (!["function_call", "message"].includes(item?.type)) return;
+    if (!["function_call", "message", "reasoning"].includes(item?.type)) return;
+    const isTool = item.type === "function_call", isThinking = item.type === "reasoning";
+    const content = Array.isArray(item.content) ? item.content : [];
+    const delta = isTool ? { type: "input_json_delta", partial_json: item.arguments || "{}" }
+      : isThinking ? { type: "thinking_delta",
+        thinking: content.filter(part => part.type === "reasoning_text").map(part => part.text).join("") }
+        : { type: "text_delta", text: content.filter(part => part.type === "output_text").map(part => part.text).join("") };
     let block = blocks.get(item.id);
     if (block?.closed) return;
     if (!block) {
-      const isTool = item.type === "function_call";
+      if (isThinking && !delta.thinking) return;
       if (isTool) tool = true;
-      block = { index: index++, type: isTool ? "tool" : "text", closed: false, hasDelta: false };
-      blocks.set(item.id, block);
-      yield { type: "content_block_start", index: block.index, content_block: isTool
-        ? { type: "tool_use", id: item.call_id || item.id, name: item.name, input: {} } : { type: "text", text: "" } };
+      yield* startBlock(item.id, isTool ? toolContent(item)
+        : isThinking ? { type: "thinking", thinking: "" } : { type: "text", text: "" });
+      block = blocks.get(item.id);
     }
     if (!block.hasDelta) {
-      yield { type: "content_block_delta", index: block.index, delta: block.type === "tool"
-        ? { type: "input_json_delta", partial_json: item.arguments || "{}" }
-        : { type: "text_delta", text: (item.content || []).filter((c) => c.type === "output_text").map((c) => c.text).join("") } };
-      block.hasDelta = true;
+      yield { type: "content_block_delta", index: block.index, delta };
     }
     block.closed = true;
     yield { type: "content_block_stop", index: block.index };
   }
-  const events = protocol === "openai-responses" ? sseMessages(stream) : translateStream(stream, protocol, model);
+  const events = protocol === "openai-responses" ? sseMessages(stream)
+    : translateStream(stream, protocol, model, { includeReasoning: true });
   for await (const event of events) {
     if (event.error || ["error", "response.failed"].includes(event.type)) throw Error("上游返回错误事件");
-    if (/^response\.refusal\./.test(event.type || '') || event.item?.content?.some(c => c.type === 'refusal') ||
-        event.response?.output?.some(item => item.content?.some(c => c.type === 'refusal')) ||
+    if (/^response\.refusal\./.test(event.type || '') || hasRefusal(event.item) ||
+        event.response?.output?.some(hasRefusal) ||
         event.response?.incomplete_details?.reason === 'content_filter') throw Error('上游拒绝或过滤了请求，未作为正常完成转发');
     if (event.type === "response.output_item.added" && event.item?.type === "function_call") {
-      tool = true; blocks.set(event.item.id, { index: index++, type: "tool", closed: false, hasDelta: false });
-      yield { type: "content_block_start", index: blocks.get(event.item.id).index,
-        content_block: { type: "tool_use", id: event.item.call_id || event.item.id, name: event.item.name, input: {} } };
+      tool = true;
+      yield* startBlock(event.item.id, toolContent(event.item));
     }
     const text = event.type === "response.output_text.delta", args = event.type === "response.function_call_arguments.delta";
-    if (text || args) {
+    const reasoning = event.type === "response.reasoning_text.delta";
+    if (text || args || reasoning) {
       const key = event.item_id || String(event.output_index);
-      if (!blocks.has(key) && text) {
-        blocks.set(key, { index: index++, type: "text", closed: false, hasDelta: false });
-        yield { type: "content_block_start", index: blocks.get(key).index, content_block: { type: "text", text: "" } };
+      if (!blocks.has(key) && (text || reasoning)) {
+        yield* startBlock(key, reasoning ? { type: "thinking", thinking: "" } : { type: "text", text: "" });
       }
       const block = blocks.get(key);
       if (!block || block.closed) throw Error("上游流中的内容块顺序无效");
       block.hasDelta = true;
-      yield { type: "content_block_delta", index: block.index, delta: text ? { type: "text_delta", text: event.delta } : { type: "input_json_delta", partial_json: event.delta } };
+      yield { type: "content_block_delta", index: block.index, delta: text ? { type: "text_delta", text: event.delta }
+        : reasoning ? { type: "thinking_delta", thinking: event.delta }
+          : { type: "input_json_delta", partial_json: event.delta } };
     }
     if (event.type === "response.function_call_arguments.done") {
       const block = blocks.get(event.item_id);
@@ -216,11 +229,13 @@ async function messagesJSON(events) {
     if (event.type === "content_block_delta") {
       const block = blocks.get(event.index);
       if (event.delta.type === "text_delta") block.text += event.delta.text;
-      else block.json += event.delta.partial_json;
+      else if (event.delta.type === "input_json_delta") block.json += event.delta.partial_json;
+      else if (event.delta.type === "thinking_delta") block.thinking += event.delta.thinking;
     }
     if (event.type === "message_delta") { Object.assign(message, event.delta); Object.assign(message.usage, event.usage); }
   }
-  message.content = [...blocks.values()].map(({ json, ...block }) => block.type === "tool_use" ? { ...block, input: JSON.parse(json || "{}") } : block);
+  message.content = [...blocks.values()].map(({ json, ...block }) => block.type === "tool_use"
+    ? { ...block, input: JSON.parse(json || "{}") } : block);
   return message;
 }
 module.exports = { messagesRequest, messagesEvents, messagesJSON, normalizeMessages };

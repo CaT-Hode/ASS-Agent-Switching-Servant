@@ -11,7 +11,10 @@ try {
   const api = window.requestWidget;
   const { RustWidgetSurface } = await loadRustFrontend();
   const widget = new RustWidgetSurface(root, widgetPlatform, false);
-  const receive = frame => widget.receive(frame);
+  const receive = frame => {
+    root.toggleAttribute('data-clear-glass', frame.clearGlass === true);
+    widget.receive(frame);
+  };
   const unsubscribe = api.subscribe(receive);
   const unsubscribeTheme = api.subscribeTheme?.(theme => widget.receiveTheme(theme));
   let active = true;

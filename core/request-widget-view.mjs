@@ -14,6 +14,9 @@ export const WIDGET_USAGE_HEIGHT = 22;
 export const WIDGET_QUOTA_HEIGHT = 24;
 export const WIDGET_MAX_RADIUS = 48;
 export const WIDGET_GLASS_DEFAULTS = { bezelWidth: 18, distortion: 40 };
+export const WIDGET_GLASS_CLEAR = { bezelWidth: 10, distortion: 18 };
+export const widgetClearGlass = ({ bezelWidth, distortion }) =>
+  bezelWidth === WIDGET_GLASS_CLEAR.bezelWidth && distortion === WIDGET_GLASS_CLEAR.distortion;
 export const WIDGET_GLASS_LIMITS = { bezelWidth: [6, 64], distortion: [0, 100] };
 export function widgetGlassAppearance(distortion = WIDGET_GLASS_DEFAULTS.distortion, effects) {
   const strength = effects === 'fast' ? 0 : effects === 'soft' ? .42 : 1;

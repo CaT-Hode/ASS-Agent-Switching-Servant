@@ -398,6 +398,7 @@ class NativeConfig {
   desired(id, selection) {
     if (["kimi", "zcode"].includes(id) && selection) throw Error("请在原生客户端内选择模型；ASS 不修改默认模型");
     const plan = compose(id, this.manager, selection);
+    if (id === "dsh") plan.fields.push(...this.dshDesktopFields(plan.target, plan.fields));
     if (["kimi", "zcode"].includes(id) && this.fields.entries.some((e) => e.harness === id &&
         path.resolve(e.file).toLowerCase() !== path.resolve(plan.target.config).toLowerCase()))
       throw Error(`${id === "kimi" ? "Kimi" : "ZCode"} 目标目录已变化，请先断开接入，再切换目录或版本`);
@@ -421,6 +422,37 @@ class NativeConfig {
         plan.fields.push({ ...e, value: e.after.value });
     }
     return plan;
+  }
+  dshDesktopFields(base, fields) {
+    if (base.format !== "dsh-patch") return [];
+    const desktop = dsh.desktopTarget(base.dir);
+    if (!desktop || desktop.config === base.config) return [];
+    const providers = document(read(desktop.config), desktop.format).data["llm-pi-ai"]?.providers;
+    return fields.filter(e => e.file === base.config && e.path[0] === "llm-pi-ai" && e.path[1] === "providers")
+      .map(e => {
+        const existing = providers?.[e.path[2]];
+        // An earlier desktop import may have copied these stable ASS IDs.
+        // Adopt the matching route, including a stale model list.
+        const replace = existing?.baseURL === e.value.baseURL && existing.api === e.value.api;
+        return { ...e, file: desktop.config, replace };
+      });
+  }
+  migrateDshDesktop() {
+    const owned = this.fields.entries.filter(e => e.harness === "dsh");
+    if (!owned.length) return;
+    const base = locations("dsh", this.manager);
+    const settings = document(read(base.auth), "yaml").data;
+    if (settings.version !== 1) return;
+    const applied = owned.map(e => ({ ...e, value: e.after.value }));
+    const desktops = this.dshDesktopFields(base, applied);
+    if (!desktops.length || desktops.every(e => owned.some(previous =>
+      previous.file === e.file && previous.path[2] === e.path[2]))) return;
+    const desktop = desktops[0].file;
+    const ids = new Set(desktops.map(e => e.path[2]));
+    this.fields.apply("dsh", [
+      ...applied.filter(e => e.file !== desktop || e.path[0] !== "llm-pi-ai" || !ids.has(e.path[2])),
+      ...desktops,
+    ], { overwrite: true });
   }
   validateProfile(id, dir) {
     const base = path.resolve(this.manager.dataDir, "clients", id);

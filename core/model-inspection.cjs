@@ -134,7 +134,10 @@ async function discoverModels(provider, fetchUpstream, signal) {
   const models = list.slice(0, 2000).flatMap((raw) => {
     if (typeof raw === "string") raw = { id: raw };
     const id = raw?.id || raw?.model;
-    if (typeof id !== "string" || !id || id.length > 250 || seen.has(id))
+    // Catalog IDs are upstream wire values. Reject malformed IDs instead of
+    // normalizing them into a different route before they reach the store.
+    if (typeof id !== "string" || !id || id.length > 250 || id !== id.trim() ||
+        /[\x00-\x1f\x7f]/.test(id) || seen.has(id))
       return [];
     seen.add(id);
     return [
@@ -150,6 +153,20 @@ async function discoverModels(provider, fetchUpstream, signal) {
     source: "供应商 /models 声明（未实测）",
     models,
     truncated: list.length > 2000 || !!body.has_more,
+  };
+}
+function discoveredModelInput(entry) {
+  const { model, displayName, declared } = entry;
+  const efforts = declared.efforts.filter(e => e !== "ultra" || /(?:^|\/)gpt[^/]*$/i.test(model));
+  return {
+    model,
+    displayName,
+    declared,
+    ...(declared.contextWindow >= 4096 && declared.contextWindow <= 10000000
+      ? { contextWindow: declared.contextWindow, contextSource: "供应商 /models 声明（未实测）" }
+      : {}),
+    ...(declared.maxOutputTokens ? { maxOutputTokens: declared.maxOutputTokens } : {}),
+    ...(efforts.length ? { efforts } : {}),
   };
 }
 async function inspectStream(stream, protocol, nonce, observe = () => {}, signal) {
@@ -455,6 +472,7 @@ module.exports = {
   modelKey,
   declaredCapabilities,
   discoverModels,
+  discoveredModelInput,
   inspectStream,
   nativeProbe,
   probeCapabilities,

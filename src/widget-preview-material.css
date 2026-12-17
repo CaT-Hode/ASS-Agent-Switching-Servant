@@ -12,7 +12,7 @@
   pointer-events: none;
 }
 .widget-demo-material:not([data-painted]) { visibility: hidden; }
-.widget-demo-stage:not(:has(.widget-demo-material[data-painted])) .widget-panel[data-preview] {
+.widget-demo-stage:not([data-clear-glass]):not(:has(.widget-demo-material[data-painted])) .widget-panel[data-preview] {
   background: light-dark(#f9fcffed, #242435e3);
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {

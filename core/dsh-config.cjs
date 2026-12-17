@@ -27,6 +27,12 @@ function target(dir, manager) {
 function runtimeFile(dir) {
   return ['dsh-app/web.json', 'desktop-link/web.json', 'web.json'].map(file => path.join(dir, file)).find(file => fs.existsSync(file));
 }
+function desktopTarget(dir) {
+  const profile = 'desktop', root = path.join(dir, 'profiles', profile);
+  const bundles = json(path.join(root, 'package.json')).dsh?.profile?.bundles;
+  if (!Array.isArray(bundles) || !bundles.includes('@deepseek-ai/dsh-desktop-host')) return null;
+  return { profile, config: path.join(root, 'cordis.patch.yml'), format: 'dsh-patch' };
+}
 function catalogStamp(dir) {
   const location = target(dir), files = [runtimeFile(dir), location.config, path.join(dir, '.credentials.yaml')].filter(Boolean);
   return JSON.stringify(files.map(file => {
@@ -51,8 +57,10 @@ function resolveTarget(dir, manager) {
       }
     }
   }
+  const desktop = desktopTarget(dir);
   const profiles = [...new Set((manager?.options?.nativeConfig?.fields.entries || []).flatMap((e) => {
     if (e.harness !== 'dsh' || e.format !== 'dsh-patch') return [];
+    if (e.file === desktop?.config) return [];
     const relative = path.relative(path.resolve(dir, 'profiles'), path.resolve(e.file)).split(path.sep);
     return relative.length === 2 && relative[1] === 'cordis.patch.yml' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(relative[0]) ? [relative[0]] : [];
   }))];
@@ -148,4 +156,4 @@ function profileFiles(location, base) {
     name: 'dsh-profile-' + location.profile, private: true, dependencies: {}, dsh: { profile: { bundles } },
   }, null, 2) + '\n']];
 }
-module.exports = { target, profileTarget, launchArgs, validProfile, profileFiles, reasoning, usesProfile, document, edit, validField, readSettings, runtimeFile, catalogStamp };
+module.exports = { target, desktopTarget, profileTarget, launchArgs, validProfile, profileFiles, reasoning, usesProfile, document, edit, validField, readSettings, runtimeFile, catalogStamp };

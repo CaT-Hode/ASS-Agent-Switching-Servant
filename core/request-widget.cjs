@@ -5,11 +5,15 @@ class RequestWidget {
     Object.assign(this, { app, BrowserWindow, ipcMain, screen, powerMonitor, nativeTheme, nativeGlass, preferences, read, refreshUsage, model, onChange });
     this.rows = new model.WidgetRequests();this.root = path.resolve(__dirname, '..');this.lastScan = 0;
     this.isDragging = false;this.glassReady = false;
+    this.themeTimer = null;
     this.lastThemePresented = -1;this.lastThemeReadback = -1;this.lastThemeSent = '';
     const owned = event => this.window && !this.window.isDestroyed() && event.sender === this.window.webContents;
     this.ipcMain.handle('ass-widget:ready', event => { if (!owned(event)) throw Error('Invalid widget caller');this.checkTheme();return this.frame(true); });
     for (const [name, action] of [
-      ['drag', () => { this.isDragging = true;this.glass?.drag();this.scheduleThemeCheck(true); }],
+      ['drag', () => {
+        if (this.clearGlass) { this.window.startDragging?.();return; }
+        this.isDragging = true;this.glass?.drag();this.scheduleThemeCheck(true);
+      }],
       ['drag-end', () => { this.isDragging = false;this.glass?.endDrag();this.lastFrame = undefined;this.positionDirty = true;this.checkTheme();this.tick();this.schedulePositionSave(); }],
       ['hide', () => this.configure({ enabled: false })]])
       this.ipcMain.on('ass-widget:' + name, event => { if (owned(event)) action(); });
@@ -18,12 +22,13 @@ class RequestWidget {
         this.visualCount = Math.min(count, this.preferences.state.requestWidget.rows);this.layout();
       }
     });
-    this.onLock = () => this.glass?.stop();
-    this.onUnlock = () => { if (this.window?.isVisible()) this.startGlass(); };
-    this.onThemeUpdate = () => this.layout();
+    this.onLock = () => { this.locked = true;this.stopGlass(); };
+    this.onUnlock = () => { this.locked = false;this.layout(); };
+    this.onThemeUpdate = () => { this.layout();this.tick(); };
     this.powerMonitor.on('lock-screen', this.onLock);this.powerMonitor.on('unlock-screen', this.onUnlock);
     this.nativeTheme.on('updated', this.onThemeUpdate);
   }
+  get clearGlass() { return this.model.widgetClearGlass(this.preferences.state.requestWidget); }
   public() { return { ...this.preferences.state.requestWidget, error: this.error || '' }; }
   configure(input) {
     this.preferences.update({ requestWidget: input });
@@ -57,7 +62,7 @@ class RequestWidget {
   }
   scheduleThemeCheck(fast) {
     clearTimeout(this.themeTimer);
-    if (!this.window || this.window.isDestroyed()) return;
+    if (!this.glass || !this.window || this.window.isDestroyed()) return;
     this.themeTimer = setTimeout(() => {
       this.checkTheme();
       const needFast = this.isDragging || !this.glassReady;
@@ -103,28 +108,45 @@ class RequestWidget {
     this.window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.window.webContents.on('will-navigate', event => event.preventDefault());
     this.window.loadFile(path.join(this.root, 'dist/request-widget.html'));
-    this.window.once('ready-to-show', () => { this.window?.showInactive();this.startGlass();this.checkTheme();this.tick();this.scheduleThemeCheck(true); });
+    this.window.once('ready-to-show', () => { this.window?.showInactive();this.layout();this.tick(); });
+    this.window.on('move', () => {
+      if (this.clearGlass) { this.positionDirty = true;this.schedulePositionSave(); }
+    });
     this.window.on('closed', () => {
-      this.glass?.stop();this.window = null;this.isDragging = false;
+      this.stopGlass();this.window = null;this.isDragging = false;
       clearTimeout(this.timer);clearTimeout(this.activityTimer);clearTimeout(this.themeTimer);
       this.timer = this.activityTimer = this.themeTimer = null;
     });
     this.window.on('close', event => { event.preventDefault();this.configure({ enabled: false }); });
     this.scheduleNextTick(this.count > 0);
   }
-  startGlass() {
-    const onError = error => { this.error = '桌面玻璃不可用：' + error.message; this.onChange(); };
+  startGlass(options) {
+    const onError = error => {
+      if (this.clearGlass || this.locked || !this.window) return;
+      this.error = '桌面玻璃不可用：' + error.message;this.onChange();
+    };
     try {
       if (this.nativeGlass) this.glass ||= this.nativeGlass();
       else {
         const directory = this.app.isPackaged ? path.join(process.resourcesPath, 'desktop-glass') : path.join(this.root, 'native/bin/desktop-glass');
         this.glass ||= require(path.join(directory, 'RequestGlass.node'));
       }
-      this.glass.options(this.glassOptions());
+      this.glass.options(options);
       if (this.nativeGlass) this.glass.start(onError);
       else this.glass.start(this.window.getNativeWindowHandle());
       this.error = '';
+      this.scheduleThemeCheck(true);
     } catch (error) { onError(error); }
+  }
+  stopGlass() {
+    clearTimeout(this.themeTimer);
+    this.themeTimer = null;
+    this.glass?.stop();
+    this.glass = undefined;
+    this.glassReady = false;
+    this.isDragging = false;
+    this.light = undefined;
+    this.lastThemePresented = -1;this.lastThemeReadback = -1;this.lastThemeSent = '';
   }
   glassOptions() {
     const settings = this.preferences.state.requestWidget, count = this.visualCount ?? this.count ?? 0;
@@ -146,8 +168,15 @@ class RequestWidget {
   layout() {
     if (!this.window) return;
     const options = this.glassOptions(), { width, height } = options;
-    if (this.glass) this.glass.options(options);
-    else { const [w, h] = this.window.getContentSize();if (w !== width || h !== height) this.window.setContentSize(width, height, false); }
+    if (this.clearGlass) {
+      if (this.glass) this.stopGlass();
+      this.error = '';
+    } else if (this.glass) this.glass.options(options);
+    else if (!this.locked && this.window.isVisible()) { this.startGlass(options);return; }
+    if (!this.glass) {
+      const [w, h] = this.window.getContentSize();
+      if (w !== width || h !== height) this.window.setContentSize(width, height, false);
+    }
   }
   schedulePositionSave() { clearTimeout(this.positionTimer);this.positionTimer = setTimeout(() => this.savePosition(), 200); }
   savePosition() {
@@ -182,7 +211,7 @@ class RequestWidget {
     const theme = (this.light ?? !this.nativeTheme.shouldUseDarkColors) ? 'light' : 'dark';
     return { rows: rows.slice(0, capacity), ...(showHeatmap && (heatChanged || includeHeat) ? { heat: this.heat } : {}), usageKey,
       ...(showUsage ? { usageSummary: this.usageSummary } : {}), radius, columns, columnWidths, showHeatmap, showUsage, quotaBars: source.quotaBars ?? [],
-      theme, glass: this.glassReady, error: this.error || '' };
+      theme, glass: this.glassReady, clearGlass: this.clearGlass, error: this.error || '' };
   }
   tick() {
     if (!this.window || this.window.isDestroyed() || this.window.webContents.isLoading()) return;
@@ -191,7 +220,7 @@ class RequestWidget {
     const signature = JSON.stringify({
       rows: frame.rows, usageKey: frame.usageKey, radius: frame.radius,
       columns: frame.columns, columnWidths: frame.columnWidths, showHeatmap: frame.showHeatmap, showUsage: frame.showUsage, quotaBars: frame.quotaBars,
-      theme: frame.theme, glass: frame.glass, error: frame.error,
+      theme: frame.theme, glass: frame.glass, clearGlass: frame.clearGlass, error: frame.error,
     });
     this.scheduleNextTick(frame.rows.length > 0);
     if (signature === this.lastFrame) return;
@@ -200,10 +229,9 @@ class RequestWidget {
   close() {
     clearTimeout(this.timer);clearTimeout(this.activityTimer);clearTimeout(this.themeTimer);clearTimeout(this.positionTimer);
     this.timer = this.activityTimer = this.themeTimer = this.positionTimer = null;
-    this.glass?.stop();
+    this.stopGlass();
     if (this.window) this.window.destroy();this.window = null;this.positionDirty = false;this.isDragging = false;this.glassReady = false;
     this.visualCount = undefined;this.lastFrame = undefined;
-    this.lastThemePresented = -1;this.lastThemeReadback = -1;this.lastThemeSent = '';
     this.rows = new this.model.WidgetRequests();
   }
   dispose() {

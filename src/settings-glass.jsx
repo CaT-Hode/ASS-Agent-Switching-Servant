@@ -6,7 +6,7 @@ import { AssButton } from './ass-button.jsx';
 import { SettingsSwitch } from './settings-switch.jsx';
 import { BellRing, RotateCcw } from './icons.jsx';
 import { notify } from './notifications.jsx';
-import { WIDGET_GLASS_DEFAULTS } from '../core/request-widget-view.mjs';
+import { WIDGET_GLASS_CLEAR, WIDGET_GLASS_DEFAULTS } from '../core/request-widget-view.mjs';
 import './settings-glass.css';
 
 const presets = [
@@ -20,7 +20,7 @@ const interactions = [
   ['buttonMotion', '按钮弹性', '控制按钮悬停、按住拖动和松手时的回弹。', '关闭弹性'],
 ];
 const widgetStyles = [
-  { value: 'clear', label: '清透', bezelWidth: 10, distortion: 18 },
+  { value: 'clear', label: '清透', ...WIDGET_GLASS_CLEAR },
   { value: 'balanced', label: '均衡', ...WIDGET_GLASS_DEFAULTS },
   { value: 'pronounced', label: '折射明显', bezelWidth: 28, distortion: 68 },
 ];
@@ -89,7 +89,7 @@ export function GlassSettings({ preferences, widget, remember, act, busy, openWi
               disabled={!!busy || widgetStyle?.value === 'balanced'} onClick={() => applyWidgetStyle('balanced')}>恢复默认折射</AssButton>
           </div>
           <div className="settings-card">
-            <GlassSetting label="背景折射" detail={preset === 'fast' ? '流畅模式会暂停实时折射，切换风格后恢复这里的选择。' : '调整经过悬浮窗边缘时，背后的图案弯曲得有多明显。'}>
+            <GlassSetting label="背景折射" detail={widgetStyle?.value === 'clear' ? '清透使用透明层，停用桌面背景采样。' : preset === 'fast' ? '流畅模式会暂停实时折射，切换风格后恢复这里的选择。' : '调整经过悬浮窗边缘时，背后的图案弯曲得有多明显。'}>
               {describedBy => <GlassFormSelect label="悬浮窗背景折射" aria-describedby={describedBy} disabled={!!busy}
                 value={widgetStyle?.value ?? 'custom'} options={[
                   ...(!widgetStyle ? [{ value: 'custom', label: '自定', disabled: true }] : []),

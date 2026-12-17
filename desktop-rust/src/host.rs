@@ -490,6 +490,10 @@ fn window_request(app: &AppHandle, method: &str, input: &Value) -> Reply {
             }
             None
         }
+        "window-drag" => {
+            window.start_dragging().map_err(as_text)?;
+            None
+        }
         "window-minimize" => {
             window.minimize().map_err(as_text)?;
             Some("minimize")

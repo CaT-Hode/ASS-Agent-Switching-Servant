@@ -35,6 +35,7 @@ const {
   declaredCapabilities,
   probeCapabilities,
   discoverModels,
+  discoveredModelInput,
   DIAGNOSTIC_TIMEOUT_MS,
 } = require("../core/model-inspection.cjs");
 const { ModelDirectory } = require("../core/model-directory.cjs");
@@ -416,9 +417,9 @@ async function fillVerifiedSupplier(provider) {
   const current = store.state.providers.find((p) => p.id === provider.id);
   if (!current || current.apiKey !== provider.apiKey || current.baseUrl !== provider.baseUrl || current.models.length) return;
   const models = report.models.flatMap((m) => {
-    try { return [normalizeModel({ model: m.model, displayName: m.displayName, declared: m.declared,
+    try { return [normalizeModel({ ...discoveredModelInput(m),
       ...(require("../core/client-policy.cjs").officialApiService(current) === "deepseek" ? { wireApi: "openai-chat" } : {}),
-      ...(m.declared.contextWindow >= 4096 ? { contextWindow: m.declared.contextWindow } : {}) }, current, store.officialModels)]; }
+    }, current, store.officialModels)]; }
     catch { return []; }
   });
   if (models.length) store.updateProvider({ ...current, models, nativeCatalogInitialized: true });
@@ -1303,6 +1304,8 @@ else {
       });
       if (!testMode && connections.enabled.opencode)
         void runtimeHealth.background('opencode-config-migration', () => nativeConfig.migrateOpenCode());
+      if (!testMode && connections.enabled.dsh)
+        void runtimeHealth.background('dsh-desktop-config-migration', () => nativeConfig.migrateDshDesktop());
       wslSync = new WslSync({ dataDir, crypto: safeStorage, port: servicePort, onChange: push,
         // An isolated Windows profile shares the user's Linux home unless it opts in.
         enableDetectedByDefault: !process.env.ASS_DATA_DIR,
@@ -2109,25 +2112,8 @@ else {
         if (!p || !found) throw Error("请先读取供应商模型目录");
         if (p.models.some((m) => m.model === name))
           throw Error("模型已在配置中");
-        const d = found.declared;
-        const efforts = d.efforts.filter(
-          (e) =>
-            e !== "ultra" ||
-            name.split("/").at(-1).toLowerCase().startsWith("gpt"),
-        );
-        store.model(id, {
-          model: name,
-          displayName: found.displayName,
-          ...(d.contextWindow >= 4096 && d.contextWindow <= 10000000
-            ? {
-                contextWindow: d.contextWindow,
-                contextSource: "供应商 /models 声明（未实测）",
-              }
-            : {}),
-          ...(d.maxOutputTokens ? { maxOutputTokens: d.maxOutputTokens } : {}),
-          ...(efforts.length ? { efforts } : {}),
-        });
-        queueProtocolChecks(id, name);
+        store.model(id, discoveredModelInput(found));
+        queueProtocolChecks(id, found.model);
       });
       register("balance", balance);
       register("autostart", async (enabled) => {

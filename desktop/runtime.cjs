@@ -128,6 +128,7 @@ class BrowserWindow extends EventEmitter {
   setVisibleOnAllWorkspaces() {}
   setBackgroundColor(color) { this.#apply('background', { color }); }
   setContentSize(width, height) { this.#apply('resize', { width, height }, { width, height }); }
+  startDragging() { this.#apply('drag'); }
   getPosition() { return [this.state.x, this.state.y]; }
   getContentSize() { return [this.state.width, this.state.height]; }
   show() { this.#apply('show', { focus: true }, { visible: true }); }

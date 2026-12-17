@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { WIDGET_FRAME_INSET, WIDGET_GLASS_DEFAULTS, WIDGET_MAX_RADIUS, WIDGET_ROW_INLINE_PADDING, todayHeatmap,
-  widgetContentInsets, widgetGlassAppearance, widgetHeight, widgetVisibleColumns, widgetWidth } from '../core/request-widget-view.mjs';
+  widgetClearGlass, widgetContentInsets, widgetGlassAppearance, widgetHeight, widgetVisibleColumns, widgetWidth } from '../core/request-widget-view.mjs';
 import { WidgetSurface } from './widget-surface.jsx';
 import { WidgetPreviewMaterial } from './widget-preview-material.jsx';
 import { WidgetColumnHeader } from './widget-column-header.jsx';
@@ -46,6 +46,7 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, glas
   const color = theme === 'dark' || theme === 'system' && systemDark ? 'dark' : 'light';
   const bezelWidth = widget.bezelWidth ?? WIDGET_GLASS_DEFAULTS.bezelWidth;
   const { distortion, interactive } = widgetGlassAppearance(widget.distortion, glassEffects);
+  const clearGlass = widgetClearGlass(widget);
   const fields = widgetVisibleColumns(widget.columns);
   const inlineInset = WIDGET_FRAME_INSET + widgetContentInsets(radius).horizontal + WIDGET_ROW_INLINE_PADDING;
   const headerWidth = (width - 2 * inlineInset) * scale;
@@ -54,7 +55,7 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, glas
       {Object.keys(widget.columnWidths || {}).length > 0 && <AssButton type="button"
         disabled={disabled} onClick={() => onColumnWidths(null)}>重置列宽</AssButton>}
     </div>
-    <div ref={stage} className="settings-preview-stage widget-demo-stage">
+    <div ref={stage} className="settings-preview-stage widget-demo-stage" data-clear-glass={clearGlass ? '' : undefined}>
       <div className="settings-preview-sample">
         <WidgetColumnHeader {...{ fields, scale, disabled, panel }} widths={widget.columnWidths} width={headerWidth} onCommit={onColumnWidths} />
         <div className="settings-preview-fit" style={{ width: width * scale, height: height * scale }}>
@@ -65,7 +66,7 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, glas
           </div>
         </div>
       </div>
-      <WidgetPreviewMaterial panel={panel} {...{ radius, bezelWidth, distortion, scale, interactive }} theme={color} />
+      {!clearGlass && <WidgetPreviewMaterial panel={panel} {...{ radius, bezelWidth, distortion, scale, interactive }} theme={color} />}
     </div>
     <p>{fields.length > 1 ? '拖动表头分隔线调整列宽 · ' : ''}请求与热力图为示例{scale < 1 ? ' · 已缩放' : ''}</p>
   </aside>;

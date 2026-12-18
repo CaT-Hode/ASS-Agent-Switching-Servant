@@ -43,7 +43,8 @@ backups/
 requests.jsonl*
 test-results/
 playwright-report/
-tests/
+tests/*
+!tests/request-widget-preferences.test.mjs
 skills/
 SKILL.md
 /scripts/*-qa.cjs
@@ -55,3 +56,8 @@ desktop-rust/target/
 *.pem
 *.key
 *.pfx
+!tests/responses-tool-stream-state.test.mjs
+!tests/codex-usage-unlock.test.mjs
+!tests/client-restart-fast.test.mjs
+!tests/model-defaults-and-codex-launch.test.mjs
+!tests/protocol-p0-p1.test.mjs

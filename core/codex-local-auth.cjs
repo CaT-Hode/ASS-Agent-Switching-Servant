@@ -1,5 +1,9 @@
 const { read, safePath } = require('./native-fields.cjs');
-const { nativeCredential } = require('./codex-official-auth.cjs');
+
+function hasApiKeyCredential(data) {
+  return (!data.auth_mode || data.auth_mode === 'apikey') &&
+    typeof data.OPENAI_API_KEY === 'string' && data.OPENAI_API_KEY && !/\s/.test(data.OPENAI_API_KEY);
+}
 
 function document(text) {
   const json = (text ?? '').trim();
@@ -32,8 +36,11 @@ function plan(config, applied, previous) {
   let after = baseline, record;
   if (applied?.accountless) {
     const value = document(baseline);
-    if (!nativeCredential(value)) {
-      after = JSON.stringify({ ...value, auth_mode: 'apikey', OPENAI_API_KEY: applied.localToken }, null, 2) + '\n';
+    // Keep an existing real API key, but isolate ChatGPT OAuth (or missing auth)
+    // behind the reversible local apikey fallback so revoked/expired OAuth tokens
+    // never trigger a ChatGPT login wall in accountless mode.
+    if (!hasApiKeyCredential(value)) {
+      after = JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: applied.localToken }, null, 2) + '\n';
       record = { before: baseline, after };
     }
   }

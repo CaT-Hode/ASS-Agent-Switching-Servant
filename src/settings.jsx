@@ -12,7 +12,7 @@ import { GlassFormSelect } from './glass-form-select.jsx';
 import { GlassSettings } from './settings-glass.jsx';
 import { AssButton } from './ass-button.jsx';
 import { GlassLens } from './vendor/liquid-glass/glass-lens';
-import { WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, widgetWidth, widgetWidthSetting } from '../core/request-widget-view.mjs';
+import { WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, WIDGET_MAX_ROWS, widgetWidth, widgetWidthSetting } from '../core/request-widget-view.mjs';
 import './settings.css';
 
 const sections = [
@@ -52,7 +52,8 @@ const columns = [
 const widgetRanges = [
   { key: 'width', label: '窗口宽度', min: widgetWidth(320), max: widgetWidth(640), unit: 'DIP', fallback: 340 },
   { key: 'radius', label: '窗口圆角', min: 8, max: WIDGET_MAX_RADIUS, unit: 'DIP', fallback: WIDGET_MAX_RADIUS },
-  { key: 'rows', label: '最多请求行数', min: 1, max: 8, unit: '行', fallback: 5 },
+  { key: 'rows', label: '最多请求行数', min: 1, max: WIDGET_MAX_ROWS, unit: '行', fallback: 5,
+    formatValue: value => value >= WIDGET_MAX_ROWS ? '∞' : String(value) },
 ];
 const glassRanges = [
   { key: 'bezelWidth', label: '折射边缘宽度', unit: 'DIP' },

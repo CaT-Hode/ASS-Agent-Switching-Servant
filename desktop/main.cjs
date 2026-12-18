@@ -1000,15 +1000,15 @@ function syncWindowTheme() {
   window.setBackgroundColor(windowChrome().color);
 }
 async function codexWorkspaceLaunchOptions() {
-  if (!connections.enabled.codex || proxyConfig.clients.codex?.accountless)
+  if (!connections.enabled.codex || !proxyConfig.clients.codex?.gatewayAuth || proxyConfig.clients.codex?.accountless)
     return null;
-  proxyConfig.requireCodexOfficialService();
-  const configured = require('@iarna/toml').parse(fs.readFileSync(config.file, 'utf8')).chatgpt_base_url;
+  let configured;
+  try { configured = require('@iarna/toml').parse(fs.readFileSync(config.file, 'utf8')).chatgpt_base_url; } catch {}
   if (configured && configured !== 'https://chatgpt.com/backend-api/')
-    throw Error('检测到自定义官方后端地址，未改用 ASS 官方服务中转');
+    throw Error('检测到自定义官方后端地址，未改用 ASS 本机中转');
   for (const name of ['CODEX_API_BASE_URL','CODEX_APP_SERVER_CHATGPT_BASE_URL'])
     if (process.env[name] && process.env[name] !== 'https://chatgpt.com/backend-api/')
-      throw Error('存在官方服务环境覆盖，未改用 ASS 中转');
+      throw Error('存在官方服务环境覆盖，未改用 ASS 本机中转');
   return codexWorkspaceRelay.start();
 }
 let windowStateSequence = 0, parkedView, parkedBounds;
@@ -1821,7 +1821,7 @@ else {
       register("client-open-desktop", async (id) => {
         if (id === 'codex') return openCodexDesktop({
           desktop: () => harnesses.desktop('codex'), rediscover: () => harnesses.detect('codex'),
-          workspaceOptions: codexWorkspaceLaunchOptions, preview: () => restarter.preview(['codex']),
+          workspaceOptions: codexWorkspaceLaunchOptions,
           openNative: executable => shell.openPath(executable), accountless: !!proxyConfig.clients.codex?.accountless,
         });
         if (id === "claude" && proxyConfig.clients.claude?.accountless && !proxyConfig.status("claude", true).applied)

@@ -295,7 +295,7 @@ class Connections {
       )
         throw Error("配置或窗口清单已变化，请重新预览后确认");
       this.preflight(plan.ids, plan.enabled, plan.quit, plan.accountless);
-      if (restart) await this.restarter.validate(plan.restart);
+      const validatedRestart = restart ? await this.restarter.validate(plan.restart) : null;
       if (restartFirst) {
         this.blocked.add(plan.scope);
         const stopService = !plan.enabled && !this.routerEnabled(plan.ids) && (plan.quit || !this.keepRouterAlive());
@@ -310,7 +310,7 @@ class Connections {
         if (!close && !plan.enabled && mode === "safe" && observed.sessions.some((s) => s.harness === plan.scope && s.status === "running"))
           throw Error("仍有 ASS 启动的客户端窗口；请先自行退出，或明确选择结束这些窗口");
         const before = this.fingerprint(plan.ids, plan.enabled, plan.quit, false, plan.accountless);
-        await this.restarter[close ? "close" : "stop"](plan.restart);
+        await this.restarter[close ? "close" : "stop"](plan.restart, !close && validatedRestart ? { fresh: validatedRestart } : undefined);
         desktopStopped = true;
         await this.router.cancelClient(plan.scope);
         await this.processes.refresh();

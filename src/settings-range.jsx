@@ -7,7 +7,7 @@ import './settings-range.css';
 const adjustmentKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function SettingsRange({ label, value, min, max, step = 1, unit, disabled, onPreview, onCommit }) {
+export function SettingsRange({ label, value, min, max, step = 1, unit, formatValue, disabled, onPreview, onCommit }) {
   const id = 'ass-range-' + useId().replace(/[^a-z0-9-]/gi, '');
   const optics = rangeOptics();
   const slider = useRef(null), rail = useRef(null), displacement = useRef(null), motion = useRef(null);
@@ -135,7 +135,7 @@ export function SettingsRange({ label, value, min, max, step = 1, unit, disabled
         </span>
       </span>
       <input ref={slider} className="settings-range-input" type="range" aria-label={label + '滑条'}
-        aria-valuetext={`${displayed}${unit ? ' ' + unit : ''}`} {...{ min, max, step, disabled }} value={displayed}
+        aria-valuetext={`${formatValue ? formatValue(displayed) : displayed}${unit ? ' ' + unit : ''}`} {...{ min, max, step, disabled }} value={displayed}
         onPointerDown={event => {
           if (event.button !== 0 || event.isPrimary === false || disabled) return;
           generation.current++;
@@ -162,9 +162,11 @@ export function SettingsRange({ label, value, min, max, step = 1, unit, disabled
         onBlur={() => { if (interaction.current?.key) endGesture(); }} />
     </div>
     <div className="settings-range-units">
-      <GlassTextField className="settings-range-number" size="sm" type="number" aria-label={label + '数值'}
-        end={unit && <span aria-hidden="true">{unit}</span>}
-        {...{ min, max, step, disabled }} value={text ?? String(displayed)}
+      <GlassTextField className="settings-range-number" size="sm" type={text === null && formatValue ? 'text' : 'number'}
+        readOnly={text === null && !!formatValue} aria-label={label + '数值'}
+        end={unit && !(text === null && formatValue && displayed >= max) && <span aria-hidden="true">{unit}</span>}
+        {...{ min, max, step, disabled }} value={text ?? (formatValue ? formatValue(displayed) : String(displayed))}
+        onFocus={() => { if (text === null && formatValue) setText(String(value)); }}
         onValueChange={(next, { event }) => {
           const input = event?.target;
           setText(next);

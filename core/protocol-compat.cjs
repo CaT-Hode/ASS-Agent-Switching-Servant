@@ -42,6 +42,110 @@ const responsesFields = {
 const chatFields = {
   'stream_options.include_usage': body => withoutField(body, 'stream_options', 'include_usage'),
 };
+function stripAnthropicCacheControl(body) {
+  if (!body || typeof body !== 'object') return body;
+  let changed = false;
+  const stripBlock = block => {
+    if (!block || typeof block !== 'object' || !Object.hasOwn(block, 'cache_control')) return block;
+    changed = true;
+    const { cache_control: _, ...rest } = block;
+    return rest;
+  };
+  const next = { ...body };
+  if (Array.isArray(next.system)) {
+    const sys = next.system.map(stripBlock);
+    if (changed) next.system = sys;
+  }
+  if (Array.isArray(next.tools)) {
+    const prev = changed;
+    const tools = next.tools.map(stripBlock);
+    if (changed !== prev) next.tools = tools;
+  }
+  if (Array.isArray(next.messages)) {
+    const prev = changed;
+    const messages = next.messages.map(msg => {
+      if (!msg || !Array.isArray(msg.content)) return msg;
+      const before = changed;
+      const content = msg.content.map(stripBlock);
+      return changed !== before ? { ...msg, content } : msg;
+    });
+    if (changed !== prev) next.messages = messages;
+  }
+  return changed ? next : body;
+}
+function stripAnthropicThinkingBlocks(body, mode = 'auto') {
+  if (!body || typeof body !== 'object' || mode === 'off' || !Array.isArray(body.messages)) return body;
+  let changed = false;
+  const messages = body.messages.map(msg => {
+    if (!msg || msg.role !== 'assistant' || !Array.isArray(msg.content)) return msg;
+    const filtered = msg.content.filter(block => {
+      if (!block || typeof block !== 'object') return true;
+      if (block.type === 'thinking') {
+        if (mode === 'strip') { changed = true; return false; }
+        const valid = typeof block.thinking === 'string' && typeof block.signature === 'string' && block.signature.trim().length > 0;
+        if (!valid) { changed = true; return false; }
+        return true;
+      }
+      if (block.type === 'redacted_thinking') {
+        if (mode === 'strip') { changed = true; return false; }
+        const valid = typeof block.data === 'string' && block.data.trim().length > 0;
+        if (!valid) { changed = true; return false; }
+        return true;
+      }
+      return true;
+    });
+    if (filtered.length === msg.content.length) return msg;
+    return { ...msg, content: filtered.length ? filtered : [{ type: 'text', text: ' ' }] };
+  });
+  return changed ? { ...body, messages } : body;
+}
+function deleteDottedPath(target, dotted) {
+  const parts = String(dotted || '').split('.').filter(Boolean);
+  if (!parts.length) return target;
+  if (parts.length === 1) return withoutField(target, parts[0]);
+  const [head, ...rest] = parts;
+  if (!target || typeof target !== 'object' || !Object.hasOwn(target, head)) return target;
+  const child = target[head];
+  if (!child || typeof child !== 'object' || Array.isArray(child)) return target;
+  const updated = deleteDottedPath(child, rest.join('.'));
+  if (updated === child) return target;
+  const next = { ...target };
+  if (Object.keys(updated).length) next[head] = updated;
+  else delete next[head];
+  return next;
+}
+function mergeExtraBody(target, extra) {
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return target;
+  const next = { ...target };
+  for (const [key, value] of Object.entries(extra)) {
+    if (['model', 'stream', 'messages', 'input', '__proto__', 'constructor', 'prototype'].includes(key)) continue;
+    if (value && typeof value === 'object' && !Array.isArray(value) &&
+        next[key] && typeof next[key] === 'object' && !Array.isArray(next[key])) {
+      next[key] = { ...next[key], ...structuredClone(value) };
+    } else {
+      next[key] = structuredClone(value);
+    }
+  }
+  return next;
+}
+function applyBodyOverrides(body, model) {
+  if (!body || typeof body !== 'object' || !model) return body;
+  let next = body;
+  if (model.extraBody && typeof model.extraBody === 'object' && !Array.isArray(model.extraBody))
+    next = mergeExtraBody(next, model.extraBody);
+  if (Array.isArray(model.stripFields)) {
+    for (const field of model.stripFields) {
+      const root = String(field || '').split('.')[0];
+      if (['model', 'stream', 'messages', 'input', 'tools', 'tool_choice'].includes(root)) continue;
+      next = deleteDottedPath(next, field);
+    }
+  }
+  return next;
+}
+const anthropicFields = {
+  cache_control: stripAnthropicCacheControl,
+  thinking_signature: body => stripAnthropicThinkingBlocks(body, 'strip'),
+};
 const essentialFields = new Set([
   'model', 'stream', 'input', 'messages', 'system', 'instructions', 'prompt',
   'previous_response_id', 'conversation', 'tools', 'tool_choice', 'parallel_tool_calls',
@@ -82,6 +186,10 @@ function rejectField(value, body, candidates) {
   }
   if (/^\s*additional_tools requires x-openai-internal-codex-responses-lite=true\b/i.test(prose)) fields.push('additional_tools');
   if (/^\s*include value ['"]output\.encrypted_content['"] (?:cannot be produced|is (?:not supported|unsupported))\b/i.test(prose)) fields.push(outputReplay);
+  if (/\bcache_control\b/i.test(prose) && /(?:unknown|unsupported|unrecognized|extra|invalid|not permitted|unexpected)/i.test(prose))
+    fields.push('cache_control');
+  if (/(?:invalid\s+['"]?signature['"]?\s+in\s+['"]?thinking['"]?\s+block|thinking\s+blocks?\s+cannot\s+be\s+modified|signature\s+(?:is\s+)?required.*thinking|thinking.*invalid\s+signature)/i.test(prose))
+    fields.push('thinking_signature');
 
   const unknown = /^\s*(?:Unknown (?:parameter|field)|Unrecognized (?:request argument|field)|Unsupported (?:parameter|field))\s*:\s*(?:(['"])([\w.\[\]-]+)\1|([\w.\[\]-]+?)(?=[.:]?(?:\s|$)))/i.exec(prose);
   const unsupported = /^\s*(?:parameter\s+|field\s+)?['"]?([\w.\[\]-]+)['"]?\s+(?:is\s+)?(?:not supported|unsupported)\b/i.exec(prose);
@@ -90,7 +198,8 @@ function rejectField(value, body, candidates) {
   if (rejectedParameterCodes.has(error?.code)) replace.push(error.param);
   const invalid = /^\s*([\w.\[\]-]+):\s*(?:extra inputs? (?:are |is )?not permitted|unknown (?:field|parameter)|unsupported (?:field|parameter))/i.exec(prose);
   if (invalid) replace.push(invalid[1]);
-  if (/^Unsupported value\s*:/i.test(prose) || error?.code === 'unsupported_value') {
+  if (/^(?:Unsupported|Invalid) value\s*:/i.test(prose) ||
+      ['unsupported_value', 'invalid_value'].includes(error?.code)) {
     const index = /^input\[(\d+)\]\.type$/.exec(error?.param);
     if (index) {
       const type = body.input?.[Number(index[1])]?.type;
@@ -136,6 +245,7 @@ class ProtocolCompatibility {
     if (!provider || !['openai-chat', 'openai-responses', 'anthropic'].includes(protocol))
       return { response: await send(body) };
     const fields = protocol === 'openai-chat' ? chatFields
+      : protocol === 'anthropic' ? anthropicFields
       : protocol === 'openai-responses' && codex ? responsesFields : {};
     const key = JSON.stringify([provider.id, url, protocol, !!codex, body.model]);
     const entry = this.rejections.get(key);
@@ -187,4 +297,10 @@ class ProtocolCompatibility {
   }
 }
 
-module.exports = { withoutInputItem, ProtocolCompatibility };
+module.exports = {
+  withoutInputItem,
+  ProtocolCompatibility,
+  stripAnthropicCacheControl,
+  stripAnthropicThinkingBlocks,
+  applyBodyOverrides,
+};

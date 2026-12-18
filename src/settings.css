@@ -94,35 +94,3 @@
 .settings-widget-preview > p { padding: 10px 15px; }
 .settings-group-heading h4 { flex-shrink: 0; }
 
-.settings-switch-optics { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
-.settings-switch {
-  position: relative; display: block; flex: none; width: 68px; height: 32px;
-  padding: 0; border: 0; border-radius: 16px; background: transparent;
-  overflow: visible; touch-action: none; user-select: none;
-  --switch-off: rgb(148 148 159 / .47);
-  --switch-on: rgb(59 191 78 / .93);
-}
-.settings-switch span { pointer-events: none; position: absolute; }
-.settings-switch-rail {
-  inset: 50% 0 auto; height: 28.475px; translate: 0 -50%; border-radius: 999px;
-  background: color-mix(in srgb, var(--switch-off), var(--switch-on) var(--switch-amount, 0%));
-}
-.settings-switch[aria-checked="true"] { --switch-amount: 100%; --switch-x: 24.6075px; }
-.settings-switch-lens {
-  top: 50%; left: -9.32875px; border-radius: 19.55px;
-  translate: var(--switch-x, 0px) -50%; scale: var(--switch-sx, .65) var(--switch-sy, .65);
-  box-shadow: 0 2px 9px #00000020;
-}
-.settings-switch[data-moving] .settings-switch-lens { will-change: translate, scale; }
-.settings-switch-material { inset: 0; border-radius: inherit; overflow: hidden; }
-.settings-switch-fill { inset: 0; border-radius: inherit; background: rgb(255 255 255 / var(--switch-fill, 1)); }
-.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .settings-switch-refraction { display: none; }
-  .settings-switch-fill { background: #fff; }
-}
-@media (forced-colors: active) {
-  .settings-switch-rail { forced-color-adjust: none; background: Canvas; border: 1px solid ButtonText; }
-  .settings-switch[aria-checked="true"] .settings-switch-rail { background: Highlight; }
-  .settings-switch-fill { forced-color-adjust: none; background: ButtonFace; border: 1px solid ButtonText; }
-}

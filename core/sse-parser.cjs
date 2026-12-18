@@ -48,4 +48,67 @@ class SseParser {
     return frames;
   }
 }
-module.exports = { SseParser };
+
+// Some Responses-compatible gateways send the tool identity on
+// response.output_item.added, then omit it from the terminal item snapshots.
+// Keep the identity and streamed arguments for the lifetime of one stream so
+// each terminal snapshot stays consistent with the tool item introduced earlier.
+class ResponseToolStreamState {
+  constructor() {
+    this.itemsById = new Map();
+    this.itemsByIndex = new Map();
+  }
+  find(id, index) {
+    return (id ? this.itemsById.get(id) : undefined) ||
+      (Number.isInteger(index) ? this.itemsByIndex.get(index) : undefined);
+  }
+  remember(state, id, index) {
+    if (id) this.itemsById.set(id, state);
+    if (Number.isInteger(index)) this.itemsByIndex.set(index, state);
+  }
+  item(item, index) {
+    if (item?.type !== 'function_call') return item;
+    const state = this.find(item.id, index) || { item: {}, argumentsDelta: '' };
+    const previous = state.item;
+    const normalized = { ...item };
+    if (!normalized.id) normalized.id = previous.id;
+    for (const field of ['name', 'call_id']) {
+      if (!normalized[field]) normalized[field] = previous[field];
+    }
+    if (typeof item.arguments !== 'string' || !item.arguments)
+      normalized.arguments = previous.arguments || state.argumentsDelta || item.arguments;
+    state.item = normalized;
+    this.remember(state, normalized.id, index);
+    return ['id', 'name', 'call_id', 'arguments'].some(field => normalized[field] !== item[field])
+      ? normalized : item;
+  }
+  normalize(event) {
+    if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      const item = this.item(event.item, event.output_index);
+      return item === event.item ? event : { ...event, item };
+    }
+    if (event.type === 'response.function_call_arguments.delta' && typeof event.delta === 'string') {
+      const state = this.find(event.item_id, event.output_index);
+      if (state) state.argumentsDelta += event.delta;
+      return event;
+    }
+    if (event.type === 'response.function_call_arguments.done') {
+      const state = this.find(event.item_id, event.output_index);
+      if (!state) return event;
+      if (typeof event.arguments === 'string' && event.arguments) state.item.arguments = event.arguments;
+      const argumentsValue = event.arguments || state.item.arguments || state.argumentsDelta;
+      return argumentsValue && argumentsValue !== event.arguments ? { ...event, arguments: argumentsValue } : event;
+    }
+    if (!['response.completed', 'response.incomplete'].includes(event.type) ||
+        !Array.isArray(event.response?.output)) return event;
+    let changed = false;
+    const output = event.response.output.map((item, index) => {
+      const normalized = this.item(item, index);
+      if (normalized !== item) changed = true;
+      return normalized;
+    });
+    return changed ? { ...event, response: { ...event.response, output } } : event;
+  }
+}
+
+module.exports = { SseParser, ResponseToolStreamState };

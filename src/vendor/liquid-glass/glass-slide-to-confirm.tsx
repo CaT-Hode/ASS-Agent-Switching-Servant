@@ -30,7 +30,7 @@
 // Space or Enter glides it to the end. Colour the fill with `fillClassName`. Without WebGL2
 // or with reduced motion the thumb is a plain white disc that follows the finger. COPY VERBATIM. MIT.
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import { GlassStyles } from './glass-layer'
@@ -258,7 +258,7 @@ export function GlassSlideToConfirm({
   }, [])
 
   // The thumb's marks are driven by springs: a new state starts them. The shimmer is looked at again too.
-  useEffect(() => controller.current?.wake(), [state, shimmers])
+  useLayoutEffect(() => controller.current?.wake(), [state, shimmers, disabled])
 
   useEffect(() => {
     if (state !== 'success' || !resetAfter) return
@@ -618,8 +618,21 @@ export function GlassSlideToConfirm({
       root.style.cursor = ''
     }
 
-    /** One step of every spring. Driven by the glass engine, or by our own loop without WebGL2. */
+    /**
+     * The track's box on screen, read at the start of a frame the glass is drawn on, before this
+     * frame writes the thumb, the track and the fill: read in `lens` after those writes, it made the
+     * browser lay the page out again on every frame of a slide. Nothing written here moves the
+     * track itself (its parts are absolute and translated), so it is the box `lens` would read.
+     */
+    let early: DOMRect | null = null
+    let active = false
     const tick = (dt: number, still: boolean) => {
+      early = active && lensOn ? root.getBoundingClientRect() : null
+      active = step(dt, still)
+      return active
+    }
+    /** One step of every spring. Driven by the glass engine, or by our own loop without WebGL2. */
+    const step = (dt: number, still: boolean) => {
       let goal = locked ? travel : 0
       if (input === 'drag') {
         // The finger may pass the start: the thumb follows it there ever less. It never passes
@@ -758,7 +771,8 @@ export function GlassSlideToConfirm({
         const padX = Math.round(d * 0.75 + 12) + OVERFLOW + spill
         const padTop = Math.round(d * 0.3 + 6) + spill
         const padBottom = Math.round(d * 1.1 + 8) + spill
-        const box = root.getBoundingClientRect()
+        const box = early ?? root.getBoundingClientRect()
+        early = null
         const cx = pad + shown + d / 2
         const gl = engine
         return {
@@ -927,6 +941,14 @@ export function GlassSlideToConfirm({
         wake()
       },
       wake: () => {
+        if (live.current.disabled && !arrived && !reopening) {
+          if (finger !== -1 && root.hasPointerCapture(finger)) root.releasePointerCapture(finger)
+          finger = -1
+          trail = []
+          root.style.cursor = ''
+          input = 'none'
+          locked = false
+        }
         syncShimmer()
         wake()
       },

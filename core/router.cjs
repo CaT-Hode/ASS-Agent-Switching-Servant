@@ -6,7 +6,7 @@ const { RequestMetrics } = require('./request-metrics.cjs');
 const { readTaskJSON } = require('./task-outcome.cjs');
 const { forwardHarness, authorized } = require("./harness-route.cjs");
 const { forwardAntigravity } = require("./agy-route.cjs");
-const { providerSessionHeaders, protocolEndpoint } = require("./provider-transport.cjs");
+const { providerSessionHeaders, protocolEndpoint, filterAnthropicBetaHeader } = require("./provider-transport.cjs");
 const crypto = require("node:crypto");
 const { toolBridge } = require("./tool-bridge.cjs");
 const { needsResponsesToolBridge, nativeDeepSeek } = require('./deepseek-compat.cjs');
@@ -21,9 +21,10 @@ const { woyaoGemini, mifyTeamGemini } = require('./gemini-compat.cjs');
 const { diagnosticError, requestFailure, responseFailure, errorSample } = require('./diagnostic-failure.cjs');
 const { CodexCompaction, requested: compactionRequested } = require('./codex-compaction.cjs');
 const { CodexReasoning } = require('./codex-reasoning.cjs');
-const { ProtocolCompatibility, withoutInputItem } = require('./protocol-compat.cjs');
+const { ProtocolCompatibility, withoutInputItem, applyBodyOverrides } = require('./protocol-compat.cjs');
 const { officialRequestHeaders, upstreamResponseHeaders, upstreamRequestId,
-  summarizeUpstreamError, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest } = require('./http-passthrough.cjs');
+  summarizeUpstreamError, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest,
+  isCodexUsageRequest, isCodexUsagePushSubscription, softenCodexRateLimitHeaders, unlockCodexThirdPartyUsage } = require('./http-passthrough.cjs');
 // The stable OpenAI provider can use native ChatGPT/API credentials or an ASS
 // local fallback. They authenticate this loopback client only; injected model
 // requests always use the selected supplier's own upstream credentials.
@@ -338,6 +339,21 @@ class Router {
           throw Object.assign(Error('图片生成需要 Codex 官方 OAuth 登录，模型 API 凭据不能请求订阅图片服务'), { status: 403 });
         if (images && /^[a-f0-9]{64}$/i.test(credential) && !(state.gatewayAuth && authorized(credential, state.localToken)))
           throw Object.assign(Error('本机接入凭据已变化，请重新打开 Codex'), { status: 401 });
+        const hasThirdPartyModels = Array.isArray(state.providers) && state.providers.some(
+          (p) => p && p.enabled !== false && Array.isArray(p.models) && p.models.some((m) => m && m.enabled !== false),
+        );
+        // When third-party ASS models are injected, keep Codex Desktop on HTTP polling
+        // (/backend-api/wham/usage through this relay) so OpenAI's raw usage push stream
+        // cannot overwrite the softened quota state and lock the composer ~1 minute later.
+        if (workspaceRelay && hasThirdPartyModels && isCodexUsagePushSubscription(req.url, req.method)) {
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "x-ass-provider": "official",
+            "x-ass-request-id": requestId,
+          });
+          res.end("{}");
+          return;
+        }
         const headers = officialRequestHeaders(req.headers);
         // This service request uses ASS's real Chromium transport identity.
         // Model Responses routes still preserve the original Codex User-Agent.
@@ -368,15 +384,46 @@ class Router {
         httpStatus = response.status;
         failureLayer = 'upstream';
         upstreamId = upstreamRequestId(response.headers, secrets);
+        const contentType = response.headers.get("content-type") || "application/octet-stream";
+        const softenUsage = !images && response.ok && hasThirdPartyModels
+          && isCodexUsageRequest(req.url, req.method) && /json/i.test(contentType);
+        const forwardedHeaders = upstreamResponseHeaders(response.headers, secrets);
         res.writeHead(response.status, {
-          ...upstreamResponseHeaders(response.headers, secrets),
-          "content-type": response.headers.get("content-type") || "application/octet-stream",
+          ...(hasThirdPartyModels ? softenCodexRateLimitHeaders(forwardedHeaders) : forwardedHeaders),
+          "content-type": contentType,
           "x-ass-provider": "official",
           "x-ass-request-id": requestId,
         });
         forwardingError = true;
         let sample = '';
-        if ((!images || !response.ok) && /json|text\/|event-stream/i.test(response.headers.get('content-type') || ''))
+        if (softenUsage && response.body) {
+          const MAX_USAGE_BYTES = 512 * 1024;
+          const chunks = [];
+          let total = 0, oversized = false;
+          for await (const chunk of response.body) {
+            const buf = Buffer.from(chunk);
+            if (!oversized && total + buf.length <= MAX_USAGE_BYTES) {
+              chunks.push(buf);
+              total += buf.length;
+            } else {
+              if (!oversized) {
+                oversized = true;
+                for (const prev of chunks) await write(res, prev);
+                chunks.length = 0;
+              }
+              await write(res, buf);
+            }
+          }
+          if (!oversized) {
+            const raw = Buffer.concat(chunks, total);
+            let output = raw;
+            try {
+              const unlocked = unlockCodexThirdPartyUsage(JSON.parse(raw.toString("utf8")));
+              if (unlocked.changed) output = Buffer.from(JSON.stringify(unlocked.value), "utf8");
+            } catch {}
+            await write(res, output);
+          }
+        } else if ((!images || !response.ok) && /json|text\/|event-stream/i.test(contentType))
           sample = await forwardErrorBody(response, chunk => write(res, chunk), secrets);
         else if (response.body) for await (const chunk of response.body) await write(res, chunk);
         if (!response.ok) {
@@ -451,6 +498,8 @@ class Router {
         if (route.protocol === "anthropic") {
           headers["x-api-key"] = route.provider.apiKey;
           headers["anthropic-version"] = "2023-06-01";
+          const beta = filterAnthropicBetaHeader(req.headers["anthropic-beta"], route.provider);
+          if (beta) headers["anthropic-beta"] = beta;
         } else headers.authorization = "Bearer " + route.provider.apiKey;
       }
       secrets.push(route.provider?.apiKey, headers.authorization?.replace(/^Bearer\s+/i, ''), headers['x-api-key']);
@@ -487,9 +536,9 @@ class Router {
           : convertRequest(bridge.request, route.model, route.protocol);
       const learned = searchKey ? this.searchRejections.get(searchKey) : null;
       const rejectedTypes = searchKey ? new Set(learned?.until > Date.now() ? learned.types : []) : null;
-      let request = originalRequest;
+      let request = route.official ? originalRequest : applyBodyOverrides(originalRequest, route.model);
       if (rejectedTypes?.size) {
-        const fallback = portableRequest(originalRequest, rejectedTypes);
+        const fallback = portableRequest(request, rejectedTypes);
         request = fallback.body;
         omittedTools = fallback.omittedTools;
       }
@@ -559,11 +608,15 @@ class Router {
         if (client === 'diagnostics')
           throw diagnosticError(await responseFailure(response, { signal: controller.signal, sample: compatibilityError }));
         if (route.official) {
+          const hasThirdParty = Array.isArray(state.providers) && state.providers.some(
+            (p) => p && p.enabled !== false && Array.isArray(p.models) && p.models.some((m) => m && m.enabled !== false),
+          );
           const contentType = response.headers.get('content-type');
           const beginForwarding = type => {
             forwardingError = true;
+            const forwarded = upstreamResponseHeaders(response.headers, secrets);
             res.writeHead(response.status, {
-              ...upstreamResponseHeaders(response.headers, secrets),
+              ...(hasThirdParty ? softenCodexRateLimitHeaders(forwarded) : forwarded),
               'content-type': type,
               'x-ass-provider': 'official', 'x-ass-request-id': requestId,
             });
@@ -632,7 +685,7 @@ class Router {
           await write(res, projected === value ? text : JSON.stringify(projected));
         } else {
         const reader = response.body.getReader();
-        const monitor = streaming ? new SseMonitor(outputEvent) : null;
+        const monitor = streaming ? new SseMonitor(outputEvent, !route.official) : null;
         let streamError;
         let observedCR = false;
         const emit = async (chunk, done = false) => {
@@ -709,6 +762,7 @@ class Router {
           response.body,
           route.protocol,
           body.model,
+          { includeReasoning: true, parseThinkTags: route.model?.parseThinkTags !== false },
         )))
           if (
             event.response?.status === "completed" ||
@@ -727,6 +781,7 @@ class Router {
           response.body,
           route.protocol,
           body.model,
+          { includeReasoning: true, parseThinkTags: route.model?.parseThinkTags !== false },
         ))) {
           const event = outputEvent ? outputEvent(original) : original;
           await write(

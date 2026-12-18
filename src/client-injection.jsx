@@ -4,6 +4,8 @@ import { GlassSearchField } from "./glass-text-field.jsx";
 import { providerBrand } from "./provider-brand.mjs";
 import { ActionMenu } from "./menus.jsx";
 import { GlassFormSelect } from "./glass-form-select.jsx";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
+import { GlassSwitch } from "./glass-switch.jsx";
 import { DialogButton } from "./editors.jsx";
 import { WslSyncCheckbox } from "./wsl-sync.jsx";
 const api = window.ass;
@@ -25,9 +27,8 @@ function AntigravityAddons({ state, act, busy }) {
         <span className="agy-addon-status">{enabled
           ? state.service?.running ? "已开启" : "已配置 · 路由未运行"
           : "未开启"}</span>
-        <button type="button" role="switch" className="provider-injection-switch" aria-label={label}
-          aria-checked={enabled} disabled={!!busy || !!status?.error} title={status?.error}
-          onClick={() => act(action, () => api.call(action, !enabled))}><i /></button>
+        <GlassSwitch label={label} checked={enabled} disabled={!!busy || !!status?.error} title={status?.error}
+          onChange={next => act(action, () => api.call(action, next))} />
       </div>
     ))}
   </div>;
@@ -61,6 +62,8 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
   const officialModels = connection?.accountless ? [] : injection.officialModels || [];
   const selectedDefault = [...officialModels, ...defaultModels].some(m => m.ref === injection.defaultModel) ? injection.defaultModel : '';
   const selectedReview = defaultModels.some(m => m.ref === injection.autoModeModel) ? injection.autoModeModel : '';
+  const selectedHaiku = defaultModels.some(m => m.ref === injection.haikuModel) ? injection.haikuModel : '';
+  const selectedOpus = defaultModels.some(m => m.ref === injection.opusModel) ? injection.opusModel : '';
   return <section className="client-injection" aria-label={client.name + " 模型接入"}>
     <header><h3>供应商接入 {!client.injectionUnsupported && <span className="injection-count" title="已纳入 / 已配置供应商" aria-label={`已纳入 ${enabled} 个供应商，共 ${groups.size} 个`}>{enabled} / {groups.size}</span>}</h3>
     </header>
@@ -75,10 +78,10 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
         disabled={!!busy || !connection.accountlessAvailable || !state.claudeDesktop?.current}
         onClick={() => act("claude-desktop-launch", () => api.call("client-open-desktop", "claude"))}>
         启动桌面版</DialogButton>}
-      <button type="button" role="switch" className="provider-injection-switch" aria-label={client.name + " 无账号启动"}
-        aria-checked={!!connection?.accountless} disabled={!!busy || state.connections.busy || (!connection?.accountless && !connection?.accountlessAvailable)}
+      <GlassSwitch label={client.name + " 无账号启动"}
+        checked={!!connection?.accountless} disabled={!!busy || state.connections.busy || (!connection?.accountless && !connection?.accountlessAvailable)}
         title={!connection?.accountlessAvailable && !connection?.accountless ? "请先开启接入并同步至少一个模型" : "仅影响此客户端，官方登录保留"}
-        onClick={() => onManage({ scope: client.id, enabled: true, accountless: !connection?.accountless, name: client.name })}><i /></button>
+        onChange={next => onManage({ scope: client.id, enabled: true, accountless: next, name: client.name })} />
     </div>}
     {client.id === "claude" && (connection?.accountless || state.claudeDesktop?.owned) && <details className="claude-desktop-setup">
       <summary>Claude 桌面版 Gateway{state.claudeDesktop?.current && <small>已配置</small>}<ChevronRight size={15} /></summary>
@@ -133,23 +136,31 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
     </div>}
     {client.id === 'claude' && defaultModels.length > 0 && <>
       <div className="client-default-model">
-        <span>Auto Mode 审查模型</span>
+        <span>Auto Mode 审查 / Sonnet</span>
         <GlassFormSelect label="Claude Code Auto Mode 审查模型" value={selectedReview} disabled={!!busy || state.connections.busy}
           options={[{ value: '', label: '跟随当前终端模型' }, ...defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` }))]}
           onValueChange={value => act('client-injection-review', () => api.call('client-injection', 'claude', { autoModeModel: value || null }))} />
       </div>
-      <p className="codex-tool-mode-hint">同步后用于新开的 ASS 模型终端；开启无账号启动后，直接运行 claude 也生效。审查在 CLI 内发起；兼容旧版时也映射 sonnet 别名，不改变权限模式。</p>
+      <div className="client-default-model">
+        <span>Haiku / 子代理快速模型</span>
+        <GlassFormSelect label="Claude Code Haiku 快速模型" value={selectedHaiku} disabled={!!busy || state.connections.busy}
+          options={[{ value: '', label: '跟随当前终端模型' }, ...defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` }))]}
+          onValueChange={value => act('client-injection-haiku', () => api.call('client-injection', 'claude', { haikuModel: value || null }))} />
+      </div>
+      <div className="client-default-model">
+        <span>Opus 强推理槽位</span>
+        <GlassFormSelect label="Claude Code Opus 强推理模型" value={selectedOpus} disabled={!!busy || state.connections.busy}
+          options={[{ value: '', label: '跟随当前终端模型' }, ...defaultModels.map(m => ({ value: m.ref, label: `${m.providerName} / ${m.name || m.model}` }))]}
+          onValueChange={value => act('client-injection-opus', () => api.call('client-injection', 'claude', { opusModel: value || null }))} />
+      </div>
+      <p className="codex-tool-mode-hint">同步后用于新开的 ASS 模型终端；开启无账号启动后，直接运行 claude 也生效。可分别指定 Sonnet 审查、Haiku 后台子代理与 Opus 槽位模型。</p>
       {!connection?.accountless && <DialogButton icon={<Terminal />} disabled={!!busy || state.connections.busy || !connection?.applied || !client.launcher?.ready}
         onClick={() => act('claude-default-launch', () => api.call('client-model-launch', 'claude', selectedDefault || defaultModels[0].ref), '已打开 Claude Code 默认模型终端')}>
         启动默认模型终端</DialogButton>}
     </>}
     {client.id === 'codex' && <p className="codex-tool-mode-hint">
       {connection?.accountless
-        ? connection.applied && connection.predictionLoginAvailable
-          ? '无账号路由已保留 ChatGPT 登录身份用于原生提示词预测；模型推理仍走 ASS 与供应商 API，不使用官方模型额度。'
-          : connection.predictionLoginAvailable
-            ? '检测到 ChatGPT 登录；同步接入后可恢复原生提示词预测，模型推理仍走 ASS。'
-            : '完全无账号状态无法使用 Codex 原生提示词预测；登录 ChatGPT 后重新同步即可恢复，第三方模型仍按供应商 API 计费。'
+        ? '无账号模式使用本机临时凭据隔离官方 ChatGPT 登录（原有登录已备份，关闭无账号启动或断开接入时自动恢复）；模型推理仅走 ASS 与供应商 API，不使用官方模型额度。'
         : '普通接入保留原生归档与提示词预测通道。更新接入并重新加载 Codex 后生效；预测仍需官方功能开放与模型支持。'}
     </p>}
     {client.id === 'codex' && connection?.enabled &&
@@ -211,27 +222,25 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
                   { label: filtered ? "排除筛选结果" : "排除全部模型", disabled: !toExclude.length,
                     action: () => setIncluded(toExclude, false) },
               ]} />}
-              <button type="button" role="switch" className="provider-injection-switch" aria-label={providerName + " 供应商接入"}
-                aria-checked={checked} disabled={disabled || !compatible.length} title={!compatible.length ? "没有已启用的兼容模型或缺少凭据" : checked ? "排除此供应商" : "纳入此供应商"}
-                onClick={() => {
+              <GlassSwitch label={providerName + " 供应商接入"} size="sm"
+                checked={checked} disabled={disabled || !compatible.length} title={!compatible.length ? "没有已启用的兼容模型或缺少凭据" : checked ? "排除此供应商" : "纳入此供应商"}
+                onChange={included => {
                   const next = new Set(excluded);
-                  checked ? next.add(id) : next.delete(id);
+                  included ? next.delete(id) : next.add(id);
                   act("client-injection", () => api.call("client-injection", client.id, { excludedProviders: [...next] }));
-                }}><i aria-hidden="true" /></button>
+                }} />
             </div>
           </div>
-          <div id={listId} className="client-provider-models" hidden={!open}>{models.map((m) => <div key={m.ref} className={m.issue ? "unavailable" : ""}>
-              <label className="injection-model-choice">
-                <input type="checkbox" aria-label={`纳入 ${m.providerName} / ${m.name || m.model}`}
-                  checked={m.included} disabled={disabled || !checked || !!m.issue}
-                  title={m.issue || (!checked ? "请先开启此供应商接入" : undefined)}
-                  onChange={event => setIncluded([m], event.target.checked)} />
-                <span className="injection-model-identity" title={m.model}>
+          <div id={listId} className="client-provider-models" hidden={!open}>{open && models.map((m) => <div key={m.ref} className={m.issue ? "unavailable" : ""}>
+              <GlassCheckbox className="injection-model-choice" ariaLabel={`纳入 ${m.providerName} / ${m.name || m.model}`}
+                checked={m.included} disabled={disabled || !checked || !!m.issue}
+                title={m.issue || (!checked ? "请先开启此供应商接入" : undefined)}
+                onChange={included => setIncluded([m], included)}
+                label={<span className="injection-model-identity" title={m.model}>
                   <strong>{m.name || m.model}</strong>
                   {m.name && m.name !== m.model && <small className="injection-model-id">{m.model}</small>}
                   <small className="injection-model-status">{m.issue || m.adapter || protocols[m.protocol] || m.protocol}</small>
-                </span>
-              </label>
+                </span>} />
               <div className="client-model-controls">
               <div className="model-protocol">
                 <span>接口协议</span>

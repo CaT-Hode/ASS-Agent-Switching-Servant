@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { atomic } = require("./config.cjs");
 const { CLIENT_IDS, ids: clientIds } = require("./client-registry.cjs");
-const { WIDGET_COLUMN_LIMITS, WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS } = require("./request-widget-view.mjs");
+const { WIDGET_COLUMN_LIMITS, WIDGET_GLASS_DEFAULTS, WIDGET_GLASS_LIMITS, WIDGET_MAX_RADIUS, WIDGET_MAX_ROWS } = require("./request-widget-view.mjs");
 const widgetColumns = { provider: true, throughput: true, cache: true, duration: true };
 const widgetColumnKeys = ['harness', ...Object.keys(widgetColumns)];
 const defaults = {
@@ -98,7 +98,7 @@ class Preferences {
         }
         next.requestWidget.columnWidths = widths;
       }
-      for (const [key, min, max] of [['width', 320, 640], ['radius', 8, WIDGET_MAX_RADIUS], ['rows', 1, 8], ['x', -100000, 100000], ['y', -100000, 100000], ['bottom', -100000, 100000]])
+      for (const [key, min, max] of [['width', 320, 640], ['radius', 8, WIDGET_MAX_RADIUS], ['rows', 1, WIDGET_MAX_ROWS], ['x', -100000, 100000], ['y', -100000, 100000], ['bottom', -100000, 100000]])
         if (Number.isInteger(value[key]) && value[key] >= min && value[key] <= max) next.requestWidget[key] = value[key];
       for (const [key, [min, max]] of Object.entries(WIDGET_GLASS_LIMITS)) {
         if (Number.isInteger(value[key]) && value[key] >= min && value[key] <= max) next.requestWidget[key] = value[key];

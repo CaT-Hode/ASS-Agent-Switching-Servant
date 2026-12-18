@@ -1235,13 +1235,25 @@ impl RustWidgetSurface {
                 let Some(pointer) = event.dyn_ref::<PointerEvent>() else {
                     return;
                 };
-                if pointer.button() == 0 && state.menu.is_none() {
-                    let _ = state.panel.set_pointer_capture(pointer.pointer_id());
-                    state.set_dragging(true);
+                if pointer.button() != 0
+                    || !pointer.is_primary()
+                    || state.menu.is_some()
+                    || matching_element(
+                        &event,
+                        ".widget-heatcell, .widget-context-menu, button, a, input, select, textarea",
+                    )
+                    .is_some()
+                {
+                    return;
                 }
+                state.set_request_hover(None);
+                if state.glass {
+                    let _ = state.panel.set_pointer_capture(pointer.pointer_id());
+                }
+                state.set_dragging(true);
             }));
             for name in ["pointerup", "pointercancel", "lostpointercapture"] {
-                listeners.push(attach(panel, name, |state, _| state.set_dragging(false)));
+                listeners.push(attach(state.window.unchecked_ref(), name, |state, _| state.set_dragging(false)));
             }
             listeners.push(attach(panel, "ass-row-exit", |state, event| {
                 if let Some(id) = matching_element(&event, ".widget-request")
@@ -1272,7 +1284,8 @@ impl RustWidgetSurface {
                 },
             ));
             listeners.push(attach(state.window.unchecked_ref(), "blur", |state, _| {
-                state.close_menu(false)
+                state.close_menu(false);
+                state.set_dragging(false);
             }));
         }
         drop(state);

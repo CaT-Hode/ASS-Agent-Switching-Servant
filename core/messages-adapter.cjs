@@ -1,6 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { convertRequest, selectFunctionTools, translateStream, sseMessages } = require("./adapters.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
+const { stripAnthropicThinkingBlocks } = require('./protocol-compat.cjs');
 const unsupported = (type) => Object.assign(Error("此跨协议模型不支持 " + type + "，请选择 Messages 模型"), { status: 400 });
 const TOOL_SEARCH = 'ToolSearch';
 function normalizeMessages(body) {
@@ -90,7 +91,10 @@ function messagesRequest(body, model, protocol) {
   }
   return converted;
 }
-async function* translatedMessages(stream, protocol, model) {
+function rectifyAnthropicThinking(body, mode = "auto") {
+  return stripAnthropicThinkingBlocks(body, mode);
+}
+async function* translatedMessages(stream, protocol, model, { parseThinkTags = true } = {}) {
   const id = "msg_" + randomUUID().replace(/-/g, "");
   const usage = { input_tokens: 0, output_tokens: 0 };
   yield { type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { ...usage } } };
@@ -126,7 +130,7 @@ async function* translatedMessages(stream, protocol, model) {
     yield { type: "content_block_stop", index: block.index };
   }
   const events = protocol === "openai-responses" ? sseMessages(stream)
-    : translateStream(stream, protocol, model, { includeReasoning: true });
+    : translateStream(stream, protocol, model, { includeReasoning: true, parseThinkTags });
   for await (const event of events) {
     if (event.error || ["error", "response.failed"].includes(event.type)) throw Error("上游返回错误事件");
     if (/^response\.refusal\./.test(event.type || '') || hasRefusal(event.item) ||
@@ -182,8 +186,8 @@ async function* translatedMessages(stream, protocol, model) {
   }
   if (!ended) throw Error("上游流提前结束");
 }
-async function* messagesEvents(stream, protocol, model, stopSequences = []) {
-  const events = translatedMessages(stream, protocol, model);
+async function* messagesEvents(stream, protocol, model, stopSequences = [], options = {}) {
+  const events = translatedMessages(stream, protocol, model, options);
   if (protocol !== 'openai-responses' || !stopSequences?.length) { yield* events;return; }
   const tail = Math.max(...stopSequences.map(s => s.length)) - 1;
   const open = new Map(), pending = new Map();
@@ -238,4 +242,4 @@ async function messagesJSON(events) {
     ? { ...block, input: JSON.parse(json || "{}") } : block);
   return message;
 }
-module.exports = { messagesRequest, messagesEvents, messagesJSON, normalizeMessages };
+module.exports = { messagesRequest, messagesEvents, messagesJSON, normalizeMessages, rectifyAnthropicThinking };

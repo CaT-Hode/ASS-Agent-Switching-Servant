@@ -3,10 +3,99 @@ const { codexApiMetadata, codexImageMetadata } = require('./deepseek-compat.cjs'
 const { DEFAULT_OUTPUT_TOKENS } = require('./output-tokens.cjs');
 const { compactTokenLimit } = require('./context-budget.cjs');
 const { CONFIG_LIMITS, checkSize, validateProviders } = require('./config-limits.cjs');
-const { tail, inferProtocol, contextDefault } = require("./presets.cjs");
+const { tail, inferProtocol, contextDefault, maxOutputDefault } = require("./presets.cjs");
 const { normalizeBalance } = require("./balance.cjs");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const PROTOCOLS = ["openai-responses", "openai-chat", "anthropic"];
+const THINKING_MODES = ["auto", "adaptive", "budget", "effort-only", "off"];
+const THINKING_RECTIFIERS = ["auto", "strip", "off"];
+const PROMPT_CACHE_MODES = ["auto", "off"];
+const REASONING_REPLAY_MODES = ["auto", "always", "never"];
+const ANTHROPIC_BETA_MODES = ["auto", "safe-only", "passthrough", "strip"];
+const FORBIDDEN_OVERRIDE_FIELDS = new Set(["model", "stream", "messages", "input"]);
+const FORBIDDEN_STRIP_FIELDS = new Set(["model", "stream", "messages", "input", "tools", "tool_choice"]);
+const MAX_EXTRA_BODY_BYTES = 16 * 1024;
+const MAX_STRIP_FIELDS = 40;
+function checkJsonDepth(value, depth = 0) {
+  if (depth > 6) throw new Error("额外请求体（extraBody）嵌套层数不能超过 6 层");
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) checkJsonDepth(item, depth + 1);
+  } else {
+    for (const key of Object.keys(value)) {
+      if (["__proto__", "constructor", "prototype"].includes(key))
+        throw new Error(`额外请求体包含受保护字段：${key}`);
+      checkJsonDepth(value[key], depth + 1);
+    }
+  }
+}
+function normalizeExtraBody(raw) {
+  if (raw == null || raw === "") return undefined;
+  let value = raw;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); }
+    catch { throw new Error("额外请求体（extraBody）须为有效 JSON 对象"); }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("额外请求体（extraBody）须为 JSON 对象");
+  checkJsonDepth(value);
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_OVERRIDE_FIELDS.has(key))
+      throw new Error(`额外请求体不允许覆盖关键路由字段：${key}`);
+  }
+  const serialized = JSON.stringify(value);
+  if (Buffer.byteLength(serialized, "utf8") > MAX_EXTRA_BODY_BYTES)
+    throw new Error("额外请求体（extraBody）不能超过 16 KiB");
+  return Object.keys(value).length ? JSON.parse(serialized) : undefined;
+}
+function normalizeStripFields(raw) {
+  if (raw == null || raw === "") return undefined;
+  const list = typeof raw === "string"
+    ? raw.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean)
+    : Array.isArray(raw) ? raw : null;
+  if (!list) throw new Error("禁用字段（stripFields）须为字段名数组或逗号分隔文本");
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== "string" || !/^[a-z][\w.-]{0,79}$/i.test(item) ||
+        item.split(".").some((seg) => !seg || ["__proto__", "constructor", "prototype"].includes(seg)))
+      throw new Error(`禁用字段名称无效：${item}`);
+    const root = item.split(".")[0];
+    if (FORBIDDEN_STRIP_FIELDS.has(root))
+      throw new Error(`不允许禁用关键协议字段：${item}`);
+    if (!out.includes(item)) out.push(item);
+  }
+  if (out.length > MAX_STRIP_FIELDS) throw new Error(`禁用字段数量不能超过 ${MAX_STRIP_FIELDS} 个`);
+  return out.length ? out : undefined;
+}
+function normalizeProtocolPaths(raw) {
+  if (raw == null || raw === "") return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw))
+    throw new Error("自定义协议路径须为对象");
+  const out = {};
+  for (const protocol of PROTOCOLS) {
+    const val = raw[protocol];
+    if (val == null) continue;
+    if (typeof val !== "string") throw new Error(`协议 ${protocol} 的自定义路径须为字符串`);
+    const trimmed = val.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 300 || /[\x00-\x1f\x7f?#\\]/.test(trimmed))
+      throw new Error(`协议 ${protocol} 的自定义路径包含无效字符`);
+    if (trimmed.startsWith("/")) {
+      if (trimmed.split("/").includes(".."))
+        throw new Error(`协议 ${protocol} 的自定义路径不能包含 ..`);
+      out[protocol] = trimmed.replace(/\/+$/, "") || "/";
+    } else {
+      let u;
+      try { u = new URL(trimmed); } catch { throw new Error(`协议 ${protocol} 的自定义路径须以 / 开头或为完整 HTTPS 地址`); }
+      if (u.protocol !== "https:" && !(u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)))
+        throw new Error(`协议 ${protocol} 的远程自定义地址必须使用 HTTPS`);
+      if (u.username || u.password || u.search || u.hash)
+        throw new Error(`协议 ${protocol} 的自定义地址不能包含凭据、查询或片段`);
+      out[protocol] = u.toString().replace(/\/+$/, "");
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 const normalizeEffort = (x) => (x === "middle" ? "medium" : x);
 const displayEffort = (x) => (x === "middle" ? "medium" : x);
 // Public gateway model IDs use ASS branding. Keep storage IDs stable so account
@@ -81,6 +170,18 @@ function normalizeModel(raw, provider, officialModels = []) {
   if (raw.supportsImages !== undefined && typeof raw.supportsImages !== 'boolean')
     throw new Error("图片输入能力须为布尔值");
   const supportsImages = raw.supportsImages ?? raw.declared?.vision;
+  const thinkingMode = raw.thinkingMode == null || raw.thinkingMode === "" ? "auto" : String(raw.thinkingMode);
+  if (!THINKING_MODES.includes(thinkingMode)) throw new Error(`不支持的思考转换模式：${thinkingMode}`);
+  const thinkingRectifier = raw.thinkingRectifier == null || raw.thinkingRectifier === "" ? "auto" : String(raw.thinkingRectifier);
+  if (!THINKING_RECTIFIERS.includes(thinkingRectifier)) throw new Error(`不支持的思考签名整流模式：${thinkingRectifier}`);
+  const promptCache = raw.promptCache == null || raw.promptCache === "" ? "auto" : String(raw.promptCache);
+  if (!PROMPT_CACHE_MODES.includes(promptCache)) throw new Error(`不支持的 Prompt Cache 模式：${promptCache}`);
+  const reasoningReplay = raw.reasoningReplay == null || raw.reasoningReplay === "" ? "auto" : String(raw.reasoningReplay);
+  if (!REASONING_REPLAY_MODES.includes(reasoningReplay)) throw new Error(`不支持的历史思考回传模式：${reasoningReplay}`);
+  if (raw.parseThinkTags !== undefined && typeof raw.parseThinkTags !== "boolean")
+    throw new Error("<think> 标签解析开关须为布尔值");
+  const extraBody = normalizeExtraBody(raw.extraBody);
+  const stripFields = normalizeStripFields(raw.stripFields);
   return {
     model: raw.model.trim(),
     displayName: raw.displayName?.trim() || raw.model.trim(),
@@ -93,9 +194,16 @@ function normalizeModel(raw, provider, officialModels = []) {
     defaultEffort: efforts.includes(selected) ? selected : efforts[0],
     enabled: raw.enabled !== false,
     ...(typeof supportsImages === 'boolean' ? { supportsImages } : {}),
+    ...(thinkingMode !== "auto" ? { thinkingMode } : {}),
+    ...(thinkingRectifier !== "auto" ? { thinkingRectifier } : {}),
+    ...(promptCache !== "auto" ? { promptCache } : {}),
+    ...(reasoningReplay !== "auto" ? { reasoningReplay } : {}),
+    ...(raw.parseThinkTags === false ? { parseThinkTags: false } : {}),
+    ...(extraBody ? { extraBody } : {}),
+    ...(stripFields ? { stripFields } : {}),
     maxOutputTokens: Math.min(
       contextWindow,
-      Math.max(1024, Number(raw.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS),
+      Math.max(1024, Number(raw.maxOutputTokens) || maxOutputDefault(provider, raw.model, DEFAULT_OUTPUT_TOKENS)),
     ),
   };
 }
@@ -150,6 +258,9 @@ function normalizeProvider(raw, officialModels = []) {
       ? "openai-responses"
       : raw.wireApi || "openai-responses";
   if (!PROTOCOLS.includes(wireApi)) throw new Error("供应商协议不支持");
+  const anthropicBetaMode = raw.anthropicBetaMode == null || raw.anthropicBetaMode === "" ? "auto" : String(raw.anthropicBetaMode);
+  if (!ANTHROPIC_BETA_MODES.includes(anthropicBetaMode)) throw new Error(`不支持的 anthropic-beta 过滤模式：${anthropicBetaMode}`);
+  const protocolPaths = normalizeProtocolPaths(raw.protocolPaths);
   const p = {
     id,
     name: String(raw.name || id).slice(0, 80),
@@ -160,6 +271,8 @@ function normalizeProvider(raw, officialModels = []) {
     network: ["direct", "direct-doh"].includes(raw.network) ? raw.network : "system",
     extraHeaders: normalizeHeaders(raw.extraHeaders),
     enabled: raw.enabled !== false,
+    ...(anthropicBetaMode !== "auto" ? { anthropicBetaMode } : {}),
+    ...(protocolPaths ? { protocolPaths } : {}),
   };
   const list = raw.models?.length
     ? raw.models
@@ -309,6 +422,14 @@ module.exports = {
   officialModel,
   EFFORTS,
   PROTOCOLS,
+  THINKING_MODES,
+  THINKING_RECTIFIERS,
+  PROMPT_CACHE_MODES,
+  REASONING_REPLAY_MODES,
+  ANTHROPIC_BETA_MODES,
+  normalizeExtraBody,
+  normalizeStripFields,
+  normalizeProtocolPaths,
   normalizeEffort,
   displayEffort,
   defaults,

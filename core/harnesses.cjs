@@ -104,6 +104,8 @@ const json = (file) => {
           (config.codexToolSearchModels !== undefined && (harness !== 'codex' || !validModelRefs(config.codexToolSearchModels))) ||
           (config.modelProtocols !== undefined && !validModelProtocols(config.modelProtocols)) ||
           (config.autoModeModel !== undefined && config.autoModeModel !== null && (harness !== 'claude' || !validToolRef(config.autoModeModel))) ||
+          (config.haikuModel !== undefined && config.haikuModel !== null && (harness !== 'claude' || !validToolRef(config.haikuModel))) ||
+          (config.opusModel !== undefined && config.opusModel !== null && (harness !== 'claude' || !validToolRef(config.opusModel))) ||
           (config.defaultModel !== undefined && config.defaultModel !== null && typeof config.defaultModel !== "string")) throw Error();
     if (value.profiles !== undefined && (!Array.isArray(value.profiles) || value.profiles.some((p) => !p || !/^[a-f0-9]{24}$/.test(p.id) || !SPECS.some((s) => s.id === p.harness)))) throw Error();
     return value;
@@ -865,7 +867,7 @@ class HarnessManager {
   }
   setInjection(harness, changes) {
     if (this.spec(harness).injectionUnsupported) throw Error("此客户端尚未支持供应商接入");
-    if (!changes || typeof changes !== "object" || Array.isArray(changes) || Object.keys(changes).some((k) => !["excludedProviders", "defaultModel", 'autoModeModel', 'predictionCompatibility', 'codexToolMode', 'codexToolSearch', 'modelProtocol', 'modelSelection'].includes(k)))
+    if (!changes || typeof changes !== "object" || Array.isArray(changes) || Object.keys(changes).some((k) => !["excludedProviders", "defaultModel", 'autoModeModel', 'haikuModel', 'opusModel', 'predictionCompatibility', 'codexToolMode', 'codexToolSearch', 'modelProtocol', 'modelSelection'].includes(k)))
       throw Error("无效的接入设置");
     if (Object.hasOwn(changes, 'predictionCompatibility') && (harness !== 'codex' || typeof changes.predictionCompatibility !== 'boolean'))
       throw Error('提示词预测兼容设置无效');
@@ -874,11 +876,12 @@ class HarnessManager {
     if (Object.hasOwn(changes, "defaultModel") && changes.defaultModel !== null &&
         (typeof changes.defaultModel !== "string" || changes.defaultModel.length > 500))
       throw Error("默认模型引用无效");
-    for (const key of ['defaultModel', 'autoModeModel']) {
+    for (const key of ['defaultModel', 'autoModeModel', 'haikuModel', 'opusModel']) {
       if (!Object.hasOwn(changes, key) || (key === 'defaultModel' && !['claude', 'antigravity'].includes(harness))) continue;
-      if ((key === 'autoModeModel' && harness !== 'claude') || (changes[key] !== null && (!validToolRef(changes[key]) ||
+      const claudeSlot = ['autoModeModel', 'haikuModel', 'opusModel'].includes(key);
+      if ((claudeSlot && harness !== 'claude') || (changes[key] !== null && (!validToolRef(changes[key]) ||
           !this.getState().providers.some(p => p.models.some(m => modelRef(p.id, m.model) === changes[key])))))
-        throw Error(key === 'autoModeModel' ? 'Auto Mode 审查模型引用无效' : '默认模型引用无效');
+        throw Error(key === 'autoModeModel' ? 'Auto Mode 审查模型引用无效' : key === 'haikuModel' ? 'Haiku 快速模型引用无效' : key === 'opusModel' ? 'Opus 强模型引用无效' : '默认模型引用无效');
     }
     const { codexToolMode, codexToolSearch, modelProtocol, modelSelection, ...settings } = changes;
     const next = { ...this.state.injections[harness], ...settings };
@@ -987,7 +990,7 @@ class HarnessManager {
     const previousRef = modelRef(providerId, previousName);
     const nextRef = nextName ? modelRef(providerId, nextName) : null;
     for (const settings of Object.values(this.state.injections)) {
-      for (const key of ['defaultModel', 'autoModeModel']) if (settings[key] === previousRef) settings[key] = nextRef;
+      for (const key of ['defaultModel', 'autoModeModel', 'haikuModel', 'opusModel']) if (settings[key] === previousRef) settings[key] = nextRef;
       for (const key of ['excluded', 'codexToolSearchModels'])
         if (settings[key]) settings[key] = settings[key].flatMap(ref => ref !== previousRef ? [ref] : nextRef ? [nextRef] : []);
       if (!settings.codexToolSearchModels?.length) delete settings.codexToolSearchModels;
@@ -1326,7 +1329,8 @@ class HarnessManager {
     const config = routeConfig(harness, p, m, dir, token, catalog, this.options.port || 25819);
     if (harness === "claude") {
       const name = codexModelId(p.id, m.model);
-      const cliModel = configureClaudeModels(config, applied?.providers || this.getState().providers, name, dir, applied?.autoModeModel);
+      const cliModel = configureClaudeModels(config, applied?.providers || this.getState().providers, name, dir, applied?.autoModeModel,
+        { haikuModel: applied?.haikuModel, opusModel: applied?.opusModel });
       config.args.unshift('--model', cliModel);
     }
     return { ...config, harness, dir, env: { ...isolatedEnv(harness, dir), ...config.env },

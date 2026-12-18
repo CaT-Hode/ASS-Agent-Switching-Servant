@@ -7,6 +7,27 @@ import { GlassSelect } from "./vendor/liquid-glass/glass-select";
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const initialProtocols = Object.entries(protocols).map(([value, label]) => ({ value, label }));
+const thinkingModes = [
+  { value: "auto", label: "自动匹配（Claude 4.6+ 自适应 / 旧版 budget）" },
+  { value: "adaptive", label: "Adaptive + Effort" },
+  { value: "budget", label: "显式 thinking.budget_tokens" },
+  { value: "effort-only", label: "仅传 output_config.effort" },
+  { value: "off", label: "关闭思考参数" },
+];
+const rectifierModes = [
+  { value: "auto", label: "自动清洗无效/缺失签名（推荐）" },
+  { value: "strip", label: "始终移除历史 thinking 块" },
+  { value: "off", label: "关闭整流（原样保留）" },
+];
+const promptCacheModes = [
+  { value: "auto", label: "自动注入 ephemeral 缓存断点（推荐）" },
+  { value: "off", label: "关闭 Prompt Cache 注入" },
+];
+const reasoningReplayModes = [
+  { value: "auto", label: "自动（DeepSeek/Kimi/Qwen 推理模型回传）" },
+  { value: "always", label: "始终回传 reasoning_content" },
+  { value: "never", label: "不回传历史思考内容" },
+];
 
 export function ModelImageSwitch({ model, templateSupportsImages, disabled, onChange }) {
   const gpt = model.wireApi === "openai-responses" && model.model.split("/").at(-1).toLowerCase().startsWith("gpt");
@@ -91,6 +112,12 @@ export function ModelEditor({
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [extraBodyText, setExtraBodyText] = useState(() =>
+      model?.extraBody ? JSON.stringify(model.extraBody, null, 2) : "",
+    ),
+    [stripFieldsText, setStripFieldsText] = useState(() =>
+      Array.isArray(model?.stripFields) ? model.stripFields.join(", ") : "",
+    ),
     [allowUltra, setAllowUltra] = useState(
       () => model?.efforts.includes("ultra") || false,
     );
@@ -136,7 +163,12 @@ export function ModelEditor({
     e.preventDefault();
     setBusy(true);
     try {
-      await onSave({ ...draft, displayName: draft.displayName || draft.model });
+      await onSave({
+        ...draft,
+        displayName: draft.displayName || draft.model,
+        extraBody: extraBodyText.trim() || undefined,
+        stripFields: stripFieldsText.trim() || undefined,
+      });
       onClose();
     } catch (e) {
       setError(e.message);
@@ -365,6 +397,84 @@ export function ModelEditor({
               }
             />
           </div>
+          {provider.id !== "official" && (
+            <details className="effort-details">
+              <summary>协议转换高级选项（思考 / 缓存 / 参数覆写）</summary>
+              <div className="form-grid" style={{ marginTop: 10 }}>
+                <div className="field">
+                  <GlassSelect
+                    label="思考/推理转换模式"
+                    options={thinkingModes}
+                    className="w-full"
+                    tempo="quick"
+                    value={draft.thinkingMode || "auto"}
+                    disabled={busy}
+                    onValueChange={(value) => { if (value) set("thinkingMode", value); }}
+                  />
+                </div>
+                <div className="field">
+                  <GlassSelect
+                    label="Claude 思考签名整流"
+                    options={rectifierModes}
+                    className="w-full"
+                    tempo="quick"
+                    value={draft.thinkingRectifier || "auto"}
+                    disabled={busy}
+                    onValueChange={(value) => { if (value) set("thinkingRectifier", value); }}
+                  />
+                </div>
+                <div className="field">
+                  <GlassSelect
+                    label="Anthropic Prompt Cache"
+                    options={promptCacheModes}
+                    className="w-full"
+                    tempo="quick"
+                    value={draft.promptCache || "auto"}
+                    disabled={busy}
+                    onValueChange={(value) => { if (value) set("promptCache", value); }}
+                  />
+                </div>
+                <div className="field">
+                  <GlassSelect
+                    label="Chat 历史思考回传"
+                    options={reasoningReplayModes}
+                    className="w-full"
+                    tempo="quick"
+                    value={draft.reasoningReplay || "auto"}
+                    disabled={busy}
+                    onValueChange={(value) => { if (value) set("reasoningReplay", value); }}
+                  />
+                </div>
+              </div>
+              <label className="check-field" style={{ marginTop: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={draft.parseThinkTags !== false}
+                  disabled={busy}
+                  onChange={(e) => set("parseThinkTags", e.target.checked)}
+                />
+                自动解析 Chat 正文中的 &lt;think&gt;…&lt;/think&gt; 标签为思考块
+              </label>
+              <div className="form-grid" style={{ marginTop: 8 }}>
+                <Field label="额外请求体（JSON，可选）" hint='例如 {"enable_thinking":true}'>
+                  <GlassTextField
+                    disabled={busy}
+                    placeholder='{"enable_thinking":true}'
+                    value={extraBodyText}
+                    onValueChange={(value) => { setError(""); setExtraBodyText(value); }}
+                  />
+                </Field>
+                <Field label="禁用请求字段（逗号分隔，可选）" hint="例如 temperature, parallel_tool_calls">
+                  <GlassTextField
+                    disabled={busy}
+                    placeholder="temperature, parallel_tool_calls"
+                    value={stripFieldsText}
+                    onValueChange={(value) => { setError(""); setStripFieldsText(value); }}
+                  />
+                </Field>
+              </div>
+            </details>
+          )}
           <label className="check-field">
             <input
               type="checkbox"

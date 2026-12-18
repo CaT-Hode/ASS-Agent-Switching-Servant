@@ -58,7 +58,7 @@ export type GlassToasterProps = {
   /** A name for the list, shown at the start of its header while the stack is open (Notifications, an app's name). Left out, the header is its two buttons alone. */
   title?: ReactNode
   /** The words on the header's buttons, in the page's language (default `{ less: 'Show less', clear: 'Clear' }`). */
-  labels?: { less?: string; clear?: string; close?: string }
+  labels?: { less?: string; clear?: string }
   /** The toasts' glass: how much tint covers the page (0–1, default 0.6: white on a light page, black on a dark one). */
   tint?: number
   /** The toasts' glass: how much the page is frosted, in px like CSS `blur()` (default 10.25). */
@@ -230,7 +230,7 @@ const MOTION =
 const BUTTON =
   'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap outline-none transition-[background-color,scale,opacity] duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] active:scale-[0.97] motion-reduce:active:scale-100 data-[pending]:opacity-60'
 
-type Glass = { tint: number; blur: number; optics: GlassOptics; side: 'top' | 'bottom'; gather: boolean; closeLabel?: string; moved: (host: HTMLElement | null) => void; seen: (region: HTMLElement) => void }
+type Glass = { tint: number; blur: number; optics: GlassOptics; side: 'top' | 'bottom'; gather: boolean; moved: (host: HTMLElement | null) => void; seen: (region: HTMLElement) => void }
 const GlassContext = createContext<Glass | null>(null)
 
 /**
@@ -359,13 +359,12 @@ export function GlassToaster({ children, gather = true, offset = 16, title, labe
       blur,
       side,
       gather,
-      closeLabel: labels?.close,
       moved,
       seen: setRegion,
       optics: { ...OPTICS, ...optics, dark: { ...DARK, ...(optics?.borderColor ? { borderColor: optics.borderColor } : null), ...(optics?.borderAlpha !== undefined ? { borderAlpha: optics.borderAlpha } : null), ...optics?.dark } },
     }),
     // (`moved` does the same for as long as the toaster lives.)
-    [tint, blur, side, gather, optics, labels?.close],
+    [tint, blur, side, gather, optics],
   )
   // A press on the pile opens it: on a toast, not on one of its buttons, and not at the end of a swipe.
   const down = useRef({ x: 0, y: 0 })
@@ -679,7 +678,7 @@ export function GlassToast({ children, icon, className = '', ...rest }: GlassToa
       >
         <ToastContent icon={icon}>{children}</ToastContent>
       </div>
-      <ToastCorner label={glass.closeLabel} />
+      <ToastCorner />
     </Toast>
   )
 }
@@ -731,10 +730,10 @@ export function GlassToastClose({ className = '', ...rest }: { className?: strin
  * is on the toast or the keyboard's focus is in it, and always where there is no pointer to hover with.
  * It is gone the moment the toast begins to leave.
  */
-function ToastCorner({ label = 'Close' }: { label?: string }) {
+function ToastCorner() {
   return (
     <ToastClose
-      aria-label={label}
+      aria-label="Close"
       className="absolute -top-1.5 -left-1.5 z-[1] grid size-5.5 cursor-pointer place-items-center rounded-full bg-white text-neutral-600 opacity-0 shadow-[0_0_0_0.5px_rgb(0_0_0/0.12),0_2px_6px_rgb(0_0_0/0.12)] outline-none transition-[opacity,scale] duration-150 group-hover/toast:opacity-100 group-focus-visible/toast:opacity-100 group-has-[:focus-visible]/toast:opacity-100 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] active:scale-[0.92] motion-reduce:active:scale-100 group-[:not([data-front])]/toast:[visibility:var(--glass-toast-behind)] group-data-[ending-style]/toast:invisible! group-data-[glass-tone=dark]/toast:bg-neutral-800 group-data-[glass-tone=dark]/toast:text-neutral-300 group-data-[glass-tone=dark]/toast:shadow-[0_0_0_0.5px_rgb(255_255_255/0.2),0_2px_6px_rgb(0_0_0/0.3)] group-data-[glass-tone=dark]/toast:hover:text-white [@media(hover:none)]:opacity-100"
     >
       <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.75} strokeLinecap="round" className="pointer-events-none size-2.5">

@@ -212,10 +212,14 @@ class ProxyConfig {
         ? { model: codexModelId(selected.provider.id, selected.model.model), effort }
         : null;
     const review = id === 'claude' && available.find(row => modelRef(row.provider.id, row.model.model) === injection.autoModeModel);
+    const haiku = id === 'claude' && available.find(row => modelRef(row.provider.id, row.model.model) === injection.haikuModel);
+    const opus = id === 'claude' && available.find(row => modelRef(row.provider.id, row.model.model) === injection.opusModel);
     return {
       providers,
       defaultModel,
       ...(review ? { autoModeModel: codexModelId(review.provider.id, review.model.model) } : {}),
+      ...(haiku ? { haikuModel: codexModelId(haiku.provider.id, haiku.model.model) } : {}),
+      ...(opus ? { opusModel: codexModelId(opus.provider.id, opus.model.model) } : {}),
       // Accountless routes accept only injected models, with local or native
       // client authentication independent of the supplier's API credential.
       ...(id === 'codex' || accountless ? {

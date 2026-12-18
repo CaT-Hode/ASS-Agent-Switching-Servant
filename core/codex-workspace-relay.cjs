@@ -61,7 +61,10 @@ class CodexWorkspaceRelay {
       this.server=server;
       const base=`https://localhost:${server.address().port}/backend-api/`;
       this.options={args:[`--ignore-certificate-errors-spki-list=${bundle.pin}`],env:{
-        CODEX_APP_SERVER_CHATGPT_BASE_URL:base, CODEX_CA_CERTIFICATE:bundle.caFile,
+        CODEX_APP_SERVER_CHATGPT_BASE_URL:base,
+        CODEX_API_BASE_URL:base.replace(/\/+$/,''),
+        CODEX_CA_CERTIFICATE:bundle.caFile,
+        NODE_EXTRA_CA_CERTS:bundle.caFile,
       }};
       return this.options;
     })().finally(()=>{this.starting=null;});

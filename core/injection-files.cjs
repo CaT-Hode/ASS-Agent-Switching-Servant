@@ -1,11 +1,34 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const TOML = require("@iarna/toml");
 const { atomic } = require("./config.cjs");
 const { ids: clientIds } = require("./client-registry.cjs");
 const IDS = clientIds("legacyProxy");
 const NAMES = new Set(["config.toml", "catalog.json", "models.json", "settings.yaml", "settings.json"]);
+const ASS_CODEX_BASE_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/clients\/ASS\/v1$/;
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const samePath = (a, b) => typeof a === "string" && typeof b === "string" &&
+  path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+function isOwnedCodexConfig(file, raw) {
+  try {
+    const parsed = TOML.parse(raw.toString("utf8"));
+    const ass = parsed.model_providers?.ASS;
+    const expectedCatalog = path.join(path.dirname(file), "catalog.json");
+    return (
+      ["openai", "ASS"].includes(parsed.model_provider) &&
+      ASS_CODEX_BASE_URL.test(parsed.openai_base_url || "") &&
+      samePath(parsed.model_catalog_json, expectedCatalog) &&
+      ass?.wire_api === "responses" &&
+      ass?.supports_websockets === false &&
+      ass?.requires_openai_auth === false &&
+      ass?.env_key === "ASS_LOCAL_TOKEN" &&
+      ASS_CODEX_BASE_URL.test(ass?.base_url || "")
+    );
+  } catch {
+    return false;
+  }
+}
 function hashFile(file) {
   try {
     return hash(fs.readFileSync(file));
@@ -53,10 +76,22 @@ class InjectionFiles {
     if (this.error) throw Error(this.error);
     return this.entries.filter((e) => ids.includes(e.harness));
   }
+  matches(e, file, raw) {
+    if (hash(raw) === e.after) return true;
+    // Codex CLI appends live runtime state (e.g. `[tui] screen_reader_detection_done = true`)
+    // to ASS-generated isolated `clients/codex/<id>/config.toml`. Accept it as ASS-owned
+    // while every ASS routing field remains intact.
+    return (
+      e.harness === "codex" &&
+      e.before === null &&
+      e.relative.endsWith("/config.toml") &&
+      isOwnedCodexConfig(file, raw)
+    );
+  }
   preflight(ids) {
     for (const e of this.list(ids)) {
       const file = this.target(e.relative, e.harness);
-      if (fs.existsSync(file) && hash(fs.readFileSync(file)) !== e.after)
+      if (fs.existsSync(file) && !this.matches(e, file, fs.readFileSync(file)))
         throw Error("注入文件已被外部修改，未覆盖：" + e.relative);
     }
   }
@@ -82,7 +117,7 @@ class InjectionFiles {
     const selected = this.list(ids);
     for (const e of selected) {
       const file = this.target(e.relative, e.harness);
-      if (fs.existsSync(file) && hash(fs.readFileSync(file)) !== e.after)
+      if (fs.existsSync(file) && !this.matches(e, file, fs.readFileSync(file)))
         throw Error("恢复期间注入文件被修改，已停止后续清理：" + e.relative);
       if (e.before === null) {
         if (fs.existsSync(file)) fs.unlinkSync(file); // Exact allowlisted generated file, never a directory.

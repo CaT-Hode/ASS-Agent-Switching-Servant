@@ -104,7 +104,7 @@ function projection(id, source, info, base, contents = {}) {
     const selected = source.plan.defaultModel?.model;
     if (!selected) throw Error('请先同步 Windows Claude Code 接入');
     const { modelSettings, ...settings } = claudeModelSettings(source.plan.providers, selected);
-    const env = { ...claudeModelEnv(source.plan.providers, selected, source.plan.autoModeModel),
+    const env = { ...claudeModelEnv(source.plan.providers, selected, source.plan.autoModeModel, { haikuModel: source.plan.haikuModel, opusModel: source.plan.opusModel }),
       ANTHROPIC_BASE_URL: gateway + '/models', ANTHROPIC_AUTH_TOKEN: source.token,
       ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_CUSTOM_HEADERS: '',
       CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_FOUNDRY: '0',
@@ -160,6 +160,8 @@ function filterProviders(id, source, excluded = []) {
     if (!allowed.size) return null;
     if (!allowed.has(plan.defaultModel?.model)) plan.defaultModel = { model: allowed.values().next().value };
     if (!allowed.has(plan.autoModeModel)) delete plan.autoModeModel;
+    if (!allowed.has(plan.haikuModel)) delete plan.haikuModel;
+    if (!allowed.has(plan.opusModel)) delete plan.opusModel;
     return { ...source, plan };
   }
   const models = plan.catalog.models.filter(m => !m.slug.includes('::') || allowed.has(m.slug));

@@ -76,6 +76,133 @@ function codexWorkspaceRequest(url, method) {
   if (parsed.origin !== 'https://chatgpt.com' || !parsed.pathname.startsWith('/backend-api/')) return null;
   return { upstreamUrl: parsed.origin + parsed.pathname + parsed.search };
 }
+function isCodexUsageRequest(url, method) {
+  if (String(method || '').toUpperCase() !== 'GET') return false;
+  try {
+    const parsed = new URL(String(url || ''), 'http://127.0.0.1');
+    return /^\/backend-api\/(?:wham\/)?usage$/i.test(parsed.pathname);
+  } catch { return false; }
+}
+function isCodexUsagePushSubscription(url, method) {
+  if (String(method || '').toUpperCase() !== 'POST') return false;
+  try {
+    const parsed = new URL(String(url || ''), 'http://127.0.0.1');
+    return /^\/backend-api\/codex\/notification\/subscriptions$/i.test(parsed.pathname);
+  } catch { return false; }
+}
+function softenCodexRateLimitHeaders(headers) {
+  if (!headers || typeof headers !== 'object') return headers;
+  let next = null;
+  for (const [key, value] of Object.entries(headers)) {
+    if (/^x-codex-(?:primary|secondary)-used-percent$/i.test(key)) {
+      const n = Number(value);
+      if (Number.isFinite(n) && n >= 100) {
+        next = next || { ...headers };
+        next[key] = '99';
+      }
+    }
+  }
+  return next || headers;
+}
+// When Codex Desktop's ChatGPT subscription quota is exhausted (100% / limit_reached),
+// Codex locks its composer globally — blocking even third-party ASS models that route
+// to independent providers. Soften only the client-UI lock flags in /wham/usage when
+// ASS has third-party models injected. Official OpenAI models remain enforced server-side,
+// and ASS's own quota monitor queries chatgpt.com directly so it still reports real usage.
+const USAGE_BASED_ENTERPRISE_PLANS = new Set([
+  'self_serve_business_usage_based',
+  'enterprise_cbp_usage_based',
+  'enterprise_cbp_automation',
+]);
+function softenRateLimit(limit) {
+  if (!limit || typeof limit !== 'object' || Array.isArray(limit)) return { changed: false, value: limit };
+  const windowKeys = ['primary_window', 'secondary_window', 'primary', 'secondary'];
+  const exhaustedWindow = windowKeys.some((key) => {
+    const w = limit[key];
+    return w && typeof w === 'object' && (
+      (typeof w.used_percent === 'number' && w.used_percent >= 100) ||
+      (typeof w.usedPercent === 'number' && w.usedPercent >= 100)
+    );
+  });
+  const locked = limit.allowed === false || limit.limit_reached === true || limit.limitReached === true ||
+    limit.rate_limit_reached_type != null || limit.rateLimitReachedType != null || exhaustedWindow;
+  if (!locked) return { changed: false, value: limit };
+  const next = { ...limit };
+  if ('allowed' in next) next.allowed = true;
+  if ('limit_reached' in next) next.limit_reached = false;
+  if ('limitReached' in next) next.limitReached = false;
+  if ('rate_limit_reached_type' in next) next.rate_limit_reached_type = null;
+  if ('rateLimitReachedType' in next) next.rateLimitReachedType = null;
+  for (const key of windowKeys) {
+    const w = next[key];
+    if (!w || typeof w !== 'object' || Array.isArray(w)) continue;
+    let patched = null;
+    if (typeof w.used_percent === 'number' && w.used_percent >= 100) patched = { ...(patched || w), used_percent: 99 };
+    if (typeof w.usedPercent === 'number' && w.usedPercent >= 100) patched = { ...(patched || w), usedPercent: 99 };
+    if (patched) next[key] = patched;
+  }
+  return { changed: true, value: next };
+}
+function unlockCodexThirdPartyUsage(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { changed: false, value: payload };
+  let changed = false;
+  const next = { ...payload };
+  for (const key of ['rate_limit', 'rateLimits', 'code_review_rate_limit']) {
+    if (key in next) {
+      const res = softenRateLimit(next[key]);
+      if (res.changed) { next[key] = res.value; changed = true; }
+    }
+  }
+  if (next.rateLimitsByLimitId && typeof next.rateLimitsByLimitId === 'object' && !Array.isArray(next.rateLimitsByLimitId)) {
+    let mapChanged = false;
+    const byId = { ...next.rateLimitsByLimitId };
+    for (const [id, entry] of Object.entries(byId)) {
+      const res = softenRateLimit(entry);
+      if (res.changed) { byId[id] = res.value; mapChanged = true; }
+    }
+    if (mapChanged) { next.rateLimitsByLimitId = byId; changed = true; }
+  }
+  if (Array.isArray(next.additional_rate_limits)) {
+    let listChanged = false;
+    const list = next.additional_rate_limits.map((entry) => {
+      if (!entry || typeof entry !== 'object' || !('rate_limit' in entry)) return entry;
+      const res = softenRateLimit(entry.rate_limit);
+      if (!res.changed) return entry;
+      listChanged = true;
+      return { ...entry, rate_limit: res.value };
+    });
+    if (listChanged) { next.additional_rate_limits = list; changed = true; }
+  }
+  if (next.rate_limit_reached_type != null) { next.rate_limit_reached_type = null; changed = true; }
+  if (next.rateLimitReachedType != null) { next.rateLimitReachedType = null; changed = true; }
+  if (next.ordinary_usage_allowed === false) { next.ordinary_usage_allowed = true; changed = true; }
+  if (next.ordinaryUsageAllowed === false) { next.ordinaryUsageAllowed = true; changed = true; }
+  if (next.premium_exhausted_at != null) { next.premium_exhausted_at = null; changed = true; }
+  if (next.spend_control && typeof next.spend_control === 'object' && !Array.isArray(next.spend_control) && next.spend_control.reached === true) {
+    const sc = { ...next.spend_control, reached: false };
+    if (sc.individual_limit && typeof sc.individual_limit === 'object' && !Array.isArray(sc.individual_limit)) {
+      const il = { ...sc.individual_limit };
+      if (typeof il.used_percent === 'number' && il.used_percent >= 100) il.used_percent = 99;
+      if (il.remaining != null && Number(il.remaining) <= 0) il.remaining = typeof il.remaining === 'string' ? '1' : 1;
+      sc.individual_limit = il;
+    }
+    next.spend_control = sc;
+    changed = true;
+  }
+  if (next.credits && typeof next.credits === 'object' && !Array.isArray(next.credits)) {
+    const needsCreditsUnlock = next.credits.overage_limit_reached === true ||
+      (USAGE_BASED_ENTERPRISE_PLANS.has(next.plan_type) && next.credits.unlimited === false && next.credits.has_credits === false);
+    if (needsCreditsUnlock) {
+      const cr = { ...next.credits };
+      if (cr.overage_limit_reached === true) cr.overage_limit_reached = false;
+      if (USAGE_BASED_ENTERPRISE_PLANS.has(next.plan_type) && cr.unlimited === false && cr.has_credits === false) cr.has_credits = true;
+      next.credits = cr;
+      changed = true;
+    }
+  }
+  if (changed && next.rate_limit_upsell != null) next.rate_limit_upsell = null;
+  return { changed, value: changed ? next : payload };
+}
 function upstreamRequestId(headers, secrets = []) {
   for (const key of ['x-request-id', 'x-oai-request-id', 'request-id']) {
     const value = typeof headers?.get === 'function' ? headers.get(key) : headers?.[key];
@@ -155,5 +282,7 @@ async function forwardErrorBody(response, write, secrets = []) {
 
 module.exports = {
   officialRequestHeaders, upstreamResponseHeaders, upstreamRequestId,
-  summarizeUpstreamError, upstreamErrorValues, forwardErrorBody, redact, codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest,
+  summarizeUpstreamError, upstreamErrorValues, forwardErrorBody, redact,
+  codexBootstrapRequest, codexImagesRequest, codexWorkspaceRequest,
+  isCodexUsageRequest, isCodexUsagePushSubscription, softenCodexRateLimitHeaders, unlockCodexThirdPartyUsage,
 };

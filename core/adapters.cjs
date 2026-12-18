@@ -1,5 +1,98 @@
 const crypto = require("node:crypto");
 const { DEFAULT_OUTPUT_TOKENS } = require('./output-tokens.cjs');
+const { tail } = require('./presets.cjs');
+const EFFORT_BUDGET_TOKENS = { low: 2048, medium: 8192, high: 16384, xhigh: 32768, max: 65536, ultra: 65536 };
+const isAdaptiveAnthropicModel = (name) => /^claude-(?:opus|sonnet|haiku|fable|mythos)-(?:4[.-][6-9]|[5-9])(?:\b|-|\.)/.test(tail(String(name || "")));
+const isBudgetAnthropicModel = (name) => /^claude-(?:opus|sonnet|haiku)-(?:3[.-]7|4(?:[.-][0-5])?)(?:\b|-|\.)/.test(tail(String(name || "")));
+const isReasoningReplayModel = (name) => /^(?:deepseek-(?:reasoner|r1|v3\.2|v4)|kimi-k[23].*thinking|qwen3.*thinking)/.test(tail(String(name || "")));
+function applyAnthropicPromptCache(request) {
+  if (typeof request.system === "string" && request.system) {
+    request.system = [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }];
+  }
+  if (Array.isArray(request.tools) && request.tools.length) {
+    const tools = [...request.tools];
+    tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: { type: "ephemeral" } };
+    request.tools = tools;
+  }
+  if (Array.isArray(request.messages) && request.messages.length) {
+    const userIndexes = [];
+    for (let i = request.messages.length - 1; i >= 0 && userIndexes.length < 2; i--) {
+      if (request.messages[i]?.role === "user" && Array.isArray(request.messages[i].content) && request.messages[i].content.length) {
+        userIndexes.push(i);
+      }
+    }
+    if (userIndexes.length) {
+      const messages = [...request.messages];
+      for (const idx of userIndexes) {
+        const msg = messages[idx];
+        const content = [...msg.content];
+        content[content.length - 1] = { ...content[content.length - 1], cache_control: { type: "ephemeral" } };
+        messages[idx] = { ...msg, content };
+      }
+      request.messages = messages;
+    }
+  }
+}
+class ThinkTagSplitter {
+  constructor() { this.inside = false; this.pending = ""; this.stripLead = false; }
+  feed(chunk, final = false) {
+    if (chunk) this.pending += chunk;
+    const out = [];
+    const openTag = "<think>", closeTag = "</think>";
+    while (this.pending.length) {
+      if (!this.inside) {
+        if (this.stripLead) {
+          const trimmed = this.pending.replace(/^\s+/, "");
+          if (trimmed.length === 0) { this.pending = ""; break; }
+          this.pending = trimmed;
+          this.stripLead = false;
+        }
+        const idx = this.pending.indexOf(openTag);
+        if (idx >= 0) {
+          if (idx > 0) out.push({ kind: "text", text: this.pending.slice(0, idx) });
+          this.pending = this.pending.slice(idx + openTag.length);
+          this.inside = true;
+          continue;
+        }
+        if (final) {
+          out.push({ kind: "text", text: this.pending });
+          this.pending = "";
+          break;
+        }
+        // Keep up to (openTag.length - 1) suffix in case '<think>' spans chunks.
+        const keep = openTag.length - 1;
+        if (this.pending.length > keep) {
+          const cut = this.pending.length - keep;
+          out.push({ kind: "text", text: this.pending.slice(0, cut) });
+          this.pending = this.pending.slice(cut);
+        }
+        break;
+      } else {
+        const idx = this.pending.indexOf(closeTag);
+        if (idx >= 0) {
+          if (idx > 0) out.push({ kind: "reasoning", text: this.pending.slice(0, idx) });
+          this.pending = this.pending.slice(idx + closeTag.length);
+          this.inside = false;
+          this.stripLead = true;
+          continue;
+        }
+        if (final) {
+          if (this.pending) out.push({ kind: "reasoning", text: this.pending });
+          this.pending = "";
+          break;
+        }
+        const keep = closeTag.length - 1;
+        if (this.pending.length > keep) {
+          const cut = this.pending.length - keep;
+          out.push({ kind: "reasoning", text: this.pending.slice(0, cut) });
+          this.pending = this.pending.slice(cut);
+        }
+        break;
+      }
+    }
+    return out;
+  }
+}
 function textOf(content) {
   return typeof content === "string"
     ? content
@@ -203,9 +296,12 @@ function convertRequest(body, model, protocol, { replayReasoning = false } = {})
           },
         };
   });
+  const effectiveReplay = model?.reasoningReplay === "always" ? true
+    : model?.reasoningReplay === "never" ? false
+    : replayReasoning || isReasoningReplayModel(model?.model || body.model);
   const request = {
     model: body.model,
-    ...inputMessages(body, protocol, replayReasoning),
+    ...inputMessages(body, protocol, effectiveReplay),
     stream: true,
   };
   if (tools.length) request.tools = tools;
@@ -213,19 +309,36 @@ function convertRequest(body, model, protocol, { replayReasoning = false } = {})
   if (protocol === "anthropic") {
     request.max_tokens =
       body.max_output_tokens || model.maxOutputTokens || DEFAULT_OUTPUT_TOKENS;
-    // Effort is forwarded, never silently downshifted. Compatibility is determined by the upstream.
-    if (body.reasoning?.effort)
-      request.output_config = { effort: body.reasoning.effort };
+    const thinkingMode = model?.thinkingMode || "auto";
+    const effort = body.reasoning?.effort;
+    if (effort && thinkingMode !== "off") {
+      const targetModel = model?.model || body.model;
+      if (thinkingMode === "effort-only") {
+        request.output_config = { ...request.output_config, effort };
+      } else if (thinkingMode === "adaptive" || (thinkingMode === "auto" && isAdaptiveAnthropicModel(targetModel))) {
+        request.thinking = { type: "adaptive" };
+        request.output_config = { ...request.output_config, effort };
+      } else if (thinkingMode === "budget" || (thinkingMode === "auto" && isBudgetAnthropicModel(targetModel))) {
+        if (request.max_tokens > 1024) {
+          const budget = Math.min(EFFORT_BUDGET_TOKENS[effort] || 8192, Math.max(1024, request.max_tokens - 1024));
+          request.thinking = { type: "enabled", budget_tokens: budget };
+          if (request.temperature !== undefined && request.temperature !== 1) delete request.temperature;
+        }
+      } else {
+        request.output_config = { ...request.output_config, effort };
+      }
+    }
     if (selection.choice === "required")
       request.tool_choice = { type: "any" };
     else if (selection.choice?.name)
       request.tool_choice = { type: "tool", name: selection.choice.name };
     if (body.parallel_tool_calls === false && request.tools?.length)
       request.tool_choice = { ...(request.tool_choice || { type: "auto" }), disable_parallel_tool_use: true };
+    if ((model?.promptCache || "auto") !== "off") applyAnthropicPromptCache(request);
   } else {
     request.stream_options = { include_usage: true };
     if (typeof body.parallel_tool_calls === "boolean") request.parallel_tool_calls = body.parallel_tool_calls;
-    if (body.reasoning?.effort)
+    if (body.reasoning?.effort && (model?.thinkingMode || "auto") !== "off")
       request.reasoning_effort = body.reasoning.effort;
     if (body.max_output_tokens) request.max_tokens = body.max_output_tokens;
     if (selection.choice)
@@ -255,7 +368,8 @@ function convertRequest(body, model, protocol, { replayReasoning = false } = {})
   return request;
 }
 async function* sseMessages(stream, signal) {
-  const reader = stream.getReader(), parser = new (require('./sse-parser.cjs').SseParser)();
+  const { SseParser, ResponseToolStreamState } = require('./sse-parser.cjs');
+  const reader = stream.getReader(), parser = new SseParser(), toolState = new ResponseToolStreamState();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal?.addEventListener('abort', cancel, { once: true });
   try {
@@ -263,7 +377,8 @@ async function* sseMessages(stream, signal) {
       signal?.throwIfAborted();
       const { value, done } = await reader.read();
       signal?.throwIfAborted();
-      for (const frame of parser.feed(value, done, event => event.done || ['response.completed', 'response.incomplete', 'message_stop'].includes(event.type))) yield frame.event;
+      for (const frame of parser.feed(value, done, event => event.done || ['response.completed', 'response.incomplete', 'message_stop'].includes(event.type)))
+        yield toolState.normalize(frame.event);
       if (done) break;
     }
   } finally {
@@ -438,22 +553,44 @@ class ResponseEvents {
     return ev;
   }
 }
-async function* translateStream(stream, protocol, model, { includeReasoning = false } = {}) {
+async function* translateStream(stream, protocol, model, { includeReasoning = false, parseThinkTags = true } = {}) {
   const out = new ResponseEvents(model);
   yield* out.start();
   let ended = false,
-    limited = false;
+    limited = false,
+    nativeReasoningSeen = false;
+  const splitter = protocol === "openai-chat" && parseThinkTags !== false ? new ThinkTagSplitter() : null;
+  function* emitSplit(parts) {
+    for (const part of parts) {
+      if (!part.text) continue;
+      if (part.kind === "reasoning") {
+        if (includeReasoning) {
+          yield* out.add("reasoning", "reasoning");
+          yield out.delta("reasoning", part.text);
+        }
+      } else {
+        yield* out.add("text", "text");
+        yield out.delta("text", part.text);
+      }
+    }
+  }
   for await (const data of sseMessages(stream)) {
     if (data.error || data.type === "error") throw new Error("上游流返回错误");
     if (data.choices?.some(c => c.delta?.refusal || c.finish_reason === 'content_filter')) throw Error('上游拒绝或过滤了请求，未作为正常完成转发');
     if (protocol === "anthropic") {
       if (data.type === "message_start")
-        out.usage(data.message?.usage?.input_tokens, data.message?.usage?.output_tokens);
+        out.usage(data.message?.usage?.input_tokens, data.message?.usage?.output_tokens, undefined, data.message?.usage?.cache_read_input_tokens);
       if (data.type === "content_block_start") {
         const c = data.content_block;
         if (c.type === "tool_use") {
           yield* out.add(data.index, "tool", { id: c.id, name: c.name });
           if (c.input && Object.keys(c.input).length) yield out.delta(data.index, JSON.stringify(c.input));
+        }
+        else if (c.type === "thinking") {
+          if (includeReasoning) {
+            yield* out.add(data.index, "reasoning");
+            if (c.thinking) yield out.delta(data.index, c.thinking);
+          }
         }
         else if (c.type === "text") {
           yield* out.add(data.index, "text");
@@ -463,6 +600,8 @@ async function* translateStream(stream, protocol, model, { includeReasoning = fa
       if (data.type === "content_block_delta" && out.items.has(data.index)) {
         if (data.delta.type === "text_delta")
           yield out.delta(data.index, data.delta.text);
+        if (data.delta.type === "thinking_delta" && includeReasoning && data.delta.thinking)
+          yield out.delta(data.index, data.delta.thinking);
         if (data.delta.type === "input_json_delta")
           yield out.delta(data.index, data.delta.partial_json);
       }
@@ -471,7 +610,7 @@ async function* translateStream(stream, protocol, model, { includeReasoning = fa
         if (item?.type === 'function_call' && !item.arguments) yield out.delta(data.index, '{}');
       }
       if (data.type === "message_delta") {
-        out.usage(data.usage?.input_tokens, data.usage?.output_tokens);
+        out.usage(data.usage?.input_tokens, data.usage?.output_tokens, undefined, data.usage?.cache_read_input_tokens);
         limited ||= anthropicLimited(data.delta?.stop_reason);
       }
       if (data.type === "message_stop") {
@@ -480,6 +619,7 @@ async function* translateStream(stream, protocol, model, { includeReasoning = fa
       }
     } else {
       if (data.done) {
+        if (splitter) yield* emitSplit(splitter.feed("", true));
         ended = true;
         break;
       }
@@ -494,13 +634,20 @@ async function* translateStream(stream, protocol, model, { includeReasoning = fa
         limited = c.finish_reason === "length";
       }
       const reasoning = d?.reasoning_content ?? d?.reasoning;
-      if (includeReasoning && typeof reasoning === "string" && reasoning) {
-        yield* out.add("reasoning", "reasoning");
-        yield out.delta("reasoning", reasoning);
+      if (typeof reasoning === "string" && reasoning) {
+        nativeReasoningSeen = true;
+        if (includeReasoning) {
+          yield* out.add("reasoning", "reasoning");
+          yield out.delta("reasoning", reasoning);
+        }
       }
       if (d?.content) {
-        yield* out.add("text", "text");
-        yield out.delta("text", d.content);
+        if (splitter && !nativeReasoningSeen) {
+          yield* emitSplit(splitter.feed(d.content, false));
+        } else {
+          yield* out.add("text", "text");
+          yield out.delta("text", d.content);
+        }
       }
       for (const t of d?.tool_calls || []) {
         const key = "tool" + t.index;
@@ -511,6 +658,7 @@ async function* translateStream(stream, protocol, model, { includeReasoning = fa
       }
     }
   }
+  if (splitter) yield* emitSplit(splitter.feed("", true));
   if (!ended) throw new Error("上游流提前断开，未收到结束事件");
   yield* out.finish(limited);
 }

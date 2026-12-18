@@ -11,7 +11,7 @@ class RequestWidget {
     this.ipcMain.handle('ass-widget:ready', event => { if (!owned(event)) throw Error('Invalid widget caller');this.checkTheme();return this.frame(true); });
     for (const [name, action] of [
       ['drag', () => {
-        if (this.clearGlass) { this.window.startDragging?.();return; }
+        if (!this.glassReady) { this.window.startDragging?.();return; }
         this.isDragging = true;this.glass?.drag();this.scheduleThemeCheck(true);
       }],
       ['drag-end', () => { this.isDragging = false;this.glass?.endDrag();this.lastFrame = undefined;this.positionDirty = true;this.checkTheme();this.tick();this.schedulePositionSave(); }],
@@ -19,7 +19,7 @@ class RequestWidget {
       this.ipcMain.on('ass-widget:' + name, event => { if (owned(event)) action(); });
     this.ipcMain.on('ass-widget:layout', (event, count) => {
       if (owned(event) && Number.isInteger(count) && count >= 0) {
-        this.visualCount = Math.min(count, this.preferences.state.requestWidget.rows);this.layout();
+        this.visualCount = this.model.widgetRowsLimit(this.preferences.state.requestWidget.rows, count);this.layout();
       }
     });
     this.onLock = () => { this.locked = true;this.stopGlass(); };
@@ -110,7 +110,7 @@ class RequestWidget {
     this.window.loadFile(path.join(this.root, 'dist/request-widget.html'));
     this.window.once('ready-to-show', () => { this.window?.showInactive();this.layout();this.tick(); });
     this.window.on('move', () => {
-      if (this.clearGlass) { this.positionDirty = true;this.schedulePositionSave(); }
+      if (!this.glassReady) { this.positionDirty = true;this.schedulePositionSave(); }
     });
     this.window.on('closed', () => {
       this.stopGlass();this.window = null;this.isDragging = false;
@@ -158,7 +158,7 @@ class RequestWidget {
     return { radius: settings.radius, bezelWidth: settings.bezelWidth, distortion: appearance.distortion,
       inset: this.model.WIDGET_FRAME_INSET, width: this.model.widgetWidth(settings.width),
       height: this.model.widgetHeight(count, settings.rows, settings.width, showHeatmap, showUsage, quotaCount, settings.radius),
-      rows: Math.min(settings.rows, count),
+      rows: this.model.widgetRowsLimit(settings.rows, count),
       heatHeight: showHeatmap ? this.model.widgetHeatHeight(settings.width, settings.radius) : 0, rowHeight: this.model.WIDGET_ROW_HEIGHT,
       summaryHeight: showUsage ? this.model.WIDGET_USAGE_HEIGHT + (showHeatmap ? this.model.WIDGET_SECTION_GAP : 0) : 0,
       quotaHeight: this.model.widgetQuotaHeight(quotaCount),
@@ -209,7 +209,7 @@ class RequestWidget {
       }
     }
     const theme = (this.light ?? !this.nativeTheme.shouldUseDarkColors) ? 'light' : 'dark';
-    return { rows: rows.slice(0, capacity), ...(showHeatmap && (heatChanged || includeHeat) ? { heat: this.heat } : {}), usageKey,
+    return { rows: rows.slice(0, this.model.widgetRowsLimit(capacity, rows.length)), ...(showHeatmap && (heatChanged || includeHeat) ? { heat: this.heat } : {}), usageKey,
       ...(showUsage ? { usageSummary: this.usageSummary } : {}), radius, columns, columnWidths, showHeatmap, showUsage, quotaBars: source.quotaBars ?? [],
       theme, glass: this.glassReady, clearGlass: this.clearGlass, error: this.error || '' };
   }

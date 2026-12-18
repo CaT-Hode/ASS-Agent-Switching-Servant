@@ -633,11 +633,11 @@
 .wsl-sync p { margin: 12px 0 5px; font-size: 12px; }
 .wsl-sync code { display: block; overflow-wrap: anywhere; font-size: 11px; }
 .wsl-checkbox { display: flex; flex: none; }
-.wsl-checkbox > div { gap: 0; }
+.wsl-checkbox > div { gap: 8px; }
 .wsl-provider-choice { color: var(--muted); font-size: 11px; }
-.wsl-provider-choice > div { align-items: center; gap: 8px; }
+.wsl-provider-choice > div { align-items: center; gap: 8px; line-height: 1; }
 /* Align the painted glass cap while keeping the checkbox hit area centered. */
-.wsl-provider-choice canvas { translate: 0 -2px; }
+.wsl-provider-choice canvas { translate: 0 -5px; }
 .wsl-provider-list { margin: 10px 0 0; padding: 0 14px; list-style: none; border: 1px solid var(--border); border-radius: 9px; }
 .wsl-provider-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
 .wsl-provider-list li + li { border-top: 1px solid var(--border); }

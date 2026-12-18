@@ -5,8 +5,9 @@ const { endpoint, codexProviderId } = require("./models.cjs");
 const { sseMessages } = require("./adapters.cjs");
 const { write: writeResponse } = require("./stream-write.cjs");
 const { readJSON } = require("./request-body.cjs");
-const { messagesTransport, protocolEndpoint, providerSessionHeaders } = require("./provider-transport.cjs");
-const { messagesRequest, messagesEvents, messagesJSON, normalizeMessages } = require("./messages-adapter.cjs");
+const { messagesTransport, protocolEndpoint, providerSessionHeaders, filterAnthropicBetaHeader } = require("./provider-transport.cjs");
+const { messagesRequest, messagesEvents, messagesJSON, normalizeMessages, rectifyAnthropicThinking } = require("./messages-adapter.cjs");
+const { applyBodyOverrides } = require("./protocol-compat.cjs");
 const { claudeModels, resolveClaudeModel } = require("./claude-models.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
 const { classifyFailure, requestFailure, responseFailure } = require('./diagnostic-failure.cjs');
@@ -76,7 +77,7 @@ function harnessRoute(url, body, state, freehand = false) {
     adapted: transport?.adapted || false,
     chatAdapted,
     url: transport ? transport.url + suffix : chatAdapted
-      ? protocolEndpoint(p, m.wireApi) : endpoint(p.baseUrl, protocol, suffix),
+      ? protocolEndpoint(p, m.wireApi) : protocolEndpoint(p, protocol, suffix),
     stream: body.stream === true && !suffix,
   };
 }
@@ -140,8 +141,8 @@ async function forwardHarness(router, req, res) {
     if (protocol === "anthropic") {
       headers["x-api-key"] = p.apiKey;
       headers["anthropic-version"] = "2023-06-01";
-      if (req.headers["anthropic-beta"])
-        headers["anthropic-beta"] = req.headers["anthropic-beta"];
+      const beta = filterAnthropicBetaHeader(req.headers["anthropic-beta"], p);
+      if (beta) headers["anthropic-beta"] = beta;
     } else headers.authorization = "Bearer " + p.apiKey;
     router.active++;
     router.controllers.add(controller);
@@ -150,14 +151,15 @@ async function forwardHarness(router, req, res) {
     res.on("close", () => {
       if (!res.writableFinished) controller.abort();
     });
-    const upstreamBody = route.chatAdapted ? chatUpstreamRequest(body, m, protocol)
+    const baseUpstreamBody = route.chatAdapted ? chatUpstreamRequest(body, m, protocol)
         : route.adapted
         ? messagesRequest(body, m, protocol)
         : protocol === "anthropic"
-          ? normalizeMessages(body)
+          ? rectifyAnthropicThinking(normalizeMessages(body), m.thinkingRectifier || "auto")
           : protocol === "openai-chat" && route.stream && body.stream_options?.include_usage === undefined
             ? { ...body, stream_options: { ...(body.stream_options || {}), include_usage: true } }
             : body;
+    const upstreamBody = operation === 'count_tokens' ? baseUpstreamBody : applyBodyOverrides(baseUpstreamBody, m);
     failureLayer = 'network';
     const send = requestBody => router.fetch(
       route.url,
@@ -201,7 +203,7 @@ async function forwardHarness(router, req, res) {
         await write(JSON.stringify(await chatCompletionJSON(events)));
       }
     } else if (route.adapted) {
-      const events = messagesEvents(response.body, protocol, m.model, body.stop_sequences);
+      const events = messagesEvents(response.body, protocol, m.model, body.stop_sequences, { parseThinkTags: m.parseThinkTags !== false });
       if (route.stream) {
         res.writeHead(response.status, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         res.flushHeaders();

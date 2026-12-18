@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { WIDGET_FRAME_INSET, WIDGET_GLASS_DEFAULTS, WIDGET_MAX_RADIUS, WIDGET_ROW_INLINE_PADDING, todayHeatmap,
-  widgetClearGlass, widgetContentInsets, widgetGlassAppearance, widgetHeight, widgetVisibleColumns, widgetWidth } from '../core/request-widget-view.mjs';
+  widgetClearGlass, widgetContentInsets, widgetGlassAppearance, widgetHeight, widgetRowsLimit, widgetVisibleColumns, widgetWidth } from '../core/request-widget-view.mjs';
 import { WidgetSurface } from './widget-surface.jsx';
 import { WidgetPreviewMaterial } from './widget-preview-material.jsx';
 import { WidgetColumnHeader } from './widget-column-header.jsx';
@@ -41,7 +41,8 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, glas
   const widthSetting = widget.width ?? 340, rows = widget.rows ?? 5;
   const showHeatmap = widget.showHeatmap !== false, showUsage = widget.showUsage === true;
   const radius = widget.radius ?? WIDGET_MAX_RADIUS;
-  const width = widgetWidth(widthSetting), height = widgetHeight(rows, rows, widthSetting, showHeatmap, showUsage, quotaBars.length, radius);
+  const visibleRows = widgetRowsLimit(rows, sampleEntries.length);
+  const width = widgetWidth(widthSetting), height = widgetHeight(visibleRows, rows, widthSetting, showHeatmap, showUsage, quotaBars.length, radius);
   const scale = Math.min(1, Math.max(1, (available ?? width + 40) - 40) / width);
   const color = theme === 'dark' || theme === 'system' && systemDark ? 'dark' : 'light';
   const bezelWidth = widget.bezelWidth ?? WIDGET_GLASS_DEFAULTS.bezelWidth;
@@ -62,7 +63,7 @@ export function SettingsWidgetPreview({ widget, quotaBars, theme, disabled, glas
           <div className="settings-preview-window" style={{ width, height, scale }}>
             <WidgetSurface preview panelRef={panel} frame={{ theme: color, glass: true, radius, columns: widget.columns,
               columnWidths: widget.columnWidths, quotaBars, showHeatmap, showUsage, heat: sampleUsage, usageSummary: sampleUsage }}
-              entries={sampleEntries.slice(0, rows)} />
+              entries={sampleEntries.slice(0, visibleRows)} />
           </div>
         </div>
       </div>

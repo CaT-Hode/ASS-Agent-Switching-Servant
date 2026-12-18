@@ -1,0 +1,59 @@
+.ass-glass-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.ass-glass-switch [role="switch"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* The control canvas publishes its intrinsic size when the renderer is ready. */
+.ass-glass-switch [role="switch"]::before,
+.ass-glass-switch [role="switch"]::after {
+  content: "";
+  position: absolute;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.ass-glass-switch [role="switch"]::before {
+  inset: 0;
+  background: light-dark(#999e9b, #555b57);
+}
+.ass-glass-switch [role="switch"]::after {
+  inset: 12% auto 12% 5%;
+  width: 51%;
+  background: #f7faf8;
+  box-shadow: 0 1px 3px #0003;
+}
+.ass-glass-switch [role="switch"][aria-checked="true"]::before { background: #397257; }
+.ass-glass-switch [role="switch"][aria-checked="true"]::after { inset-inline: auto 5%; }
+.ass-glass-switch [role="switch"]:has(canvas[width][height])::before,
+.ass-glass-switch [role="switch"]:has(canvas[width][height])::after { visibility: hidden; }
+@media (forced-colors: active) {
+  .ass-glass-switch canvas { display: none; }
+  .ass-glass-switch [role="switch"]::before,
+  .ass-glass-switch [role="switch"]:has(canvas)::before {
+    visibility: visible;
+    background: Canvas;
+    border: 1px solid ButtonText;
+  }
+  .ass-glass-switch [role="switch"]::after,
+  .ass-glass-switch [role="switch"]:has(canvas)::after {
+    visibility: visible;
+    background: ButtonText;
+  }
+  .ass-glass-switch [role="switch"][aria-checked="true"]::before {
+    background: Highlight;
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+  .ass-glass-switch [role="switch"][aria-checked="true"]::after {
+    background: HighlightText;
+    forced-color-adjust: none;
+  }
+}

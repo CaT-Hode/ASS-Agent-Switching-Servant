@@ -1,11 +1,15 @@
-const { SseParser } = require('./sse-parser.cjs');
+const { SseParser, ResponseToolStreamState } = require('./sse-parser.cjs');
 class SseMonitor {
-  constructor(mapEvent) { this.parser = new SseParser(); this.ended = false; this.mapEvent = mapEvent; }
+  constructor(mapEvent, restoreToolIdentity = false) {
+    this.parser = new SseParser(); this.ended = false; this.mapEvent = mapEvent;
+    this.toolState = restoreToolIdentity ? new ResponseToolStreamState() : null;
+  }
   feed(bytes, done = false) {
     const frames = this.parser.feed(bytes, done, event => ['response.completed', 'response.incomplete'].includes(event.type)), output = [];
     for (const frame of frames) {
       if (this.ended) break;
-      const event = this.mapEvent ? this.mapEvent(frame.event) : frame.event;
+      const normalized = this.toolState ? this.toolState.normalize(frame.event) : frame.event;
+      const event = this.mapEvent ? this.mapEvent(normalized) : normalized;
       if (event === frame.event) output.push(frame.raw);
       else {
         const lines = frame.raw.split('\n');

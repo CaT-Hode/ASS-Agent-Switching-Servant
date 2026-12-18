@@ -13,6 +13,7 @@ export const WIDGET_SECTION_GAP = 4;
 export const WIDGET_USAGE_HEIGHT = 22;
 export const WIDGET_QUOTA_HEIGHT = 24;
 export const WIDGET_MAX_RADIUS = 48;
+export const WIDGET_MAX_ROWS = 8;
 export const WIDGET_GLASS_DEFAULTS = { bezelWidth: 18, distortion: 40 };
 export const WIDGET_GLASS_CLEAR = { bezelWidth: 10, distortion: 18 };
 export const widgetClearGlass = ({ bezelWidth, distortion }) =>
@@ -57,13 +58,14 @@ export function widgetColumnTracks(fields, widths, scale = 1) {
 
 export const widgetHeatRadius = radius => Math.max(4, Math.min(8, Math.round(radius / 6)));
 export const widgetQuotaHeight = count => count * (WIDGET_SECTION_GAP + WIDGET_QUOTA_HEIGHT);
+export const widgetRowsLimit = (capacity, count) => capacity >= WIDGET_MAX_ROWS ? count : Math.min(capacity, count);
 export function widgetContentInsets(radius = 36) {
   const inset = Math.round((radius - 36) * 2 / 3);
   return { horizontal: Math.max(6, 10 + inset), top: Math.max(4, 8 + inset), bottom: Math.max(6, 10 + inset) };
 }
 export const widgetHeight = (count, capacity, width = 340, showHeatmap = true, showUsage = false, quotaCount = 0, radius) => {
   const { top, bottom } = widgetContentInsets(radius);
-  const rows = Math.max(1, Math.min(capacity, count));
+  const rows = Math.max(1, widgetRowsLimit(capacity, count));
   const heat = showHeatmap ? WIDGET_SECTION_GAP + widgetHeatHeight(width, radius) : 0;
   const usage = showUsage ? WIDGET_SECTION_GAP + WIDGET_USAGE_HEIGHT : 0;
   return Math.ceil(2 * WIDGET_FRAME_INSET + top + rows * WIDGET_ROW_HEIGHT + heat + usage + widgetQuotaHeight(quotaCount) + bottom);

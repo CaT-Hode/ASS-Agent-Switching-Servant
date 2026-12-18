@@ -3,14 +3,19 @@ const { execFile } = require("node:child_process");
 const { compactTokenLimit } = require('./context-budget.cjs');
 const CLAUDE_MODEL_ENV = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_MODE_MODEL"];
-function claudeModelEnv(providers, selected, review = selected) {
+function claudeModelEnv(providers, selected, review = selected, roles = {}) {
   const rows = require('./claude-models.cjs').claudeModels(providers);
   const cliModel = value => rows.find(row => row.model === value || row.cliModel === value)?.cliModel || value;
-  selected = cliModel(selected); review = cliModel(review);
+  selected = cliModel(selected);
+  review = cliModel(review || selected);
+  const haiku = cliModel(roles?.haikuModel || selected);
+  const opus = cliModel(roles?.opusModel || selected);
   return { ...Object.fromEntries(CLAUDE_MODEL_ENV.map(key => [key, selected])),
     // Current CLI releases select the classifier through the Sonnet alias;
     // 2.1.302+ also reads the dedicated override. Keep both on the same route.
     ANTHROPIC_DEFAULT_SONNET_MODEL: review, CLAUDE_CODE_AUTO_MODE_MODEL: review,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: haiku, CLAUDE_CODE_SUBAGENT_MODEL: haiku,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
     CLAUDE_CODE_AUTO_MODE_SERVER: "0" };
 }
 function claudeVersionCommand(launcher, platform = process.platform) {
@@ -81,11 +86,11 @@ function claudeModelSettings(providers, selected) {
   };
 }
 
-function configureClaudeModels(config, providers, selected, dir, review) {
+function configureClaudeModels(config, providers, selected, dir, review, roles) {
   const settings = claudeModelSettings(providers, selected);
   config.files.push(["settings.json", JSON.stringify(settings, null, 2)]);
   config.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
-  Object.assign(config.env, claudeModelEnv(providers, selected, review));
+  Object.assign(config.env, claudeModelEnv(providers, selected, review, roles));
   // Never load another project's credential overrides into an API-only home.
   // Managed organizational policy still applies; normal tool approval remains on.
   config.args.push("--setting-sources", "user", "--settings", path.join(dir, "settings.json"));

@@ -495,6 +495,10 @@ class ClientProcesses {
     return this.#exclusive(async () => {
       if (this.journalFault) return this.#emit();
       this.#pruneGone();
+      if (!this.sessions.length) {
+        this.error = null;
+        return this.#emit();
+      }
       try {
         const inventory = await this.adapter.inspect(this.sessions);
         const errors = [];

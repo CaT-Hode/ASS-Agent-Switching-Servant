@@ -56,7 +56,7 @@ function specs(manager, plan) {
   const base = clientBaseUrl("claude", manager.options?.port || 25819) + "/models";
   const env = { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: plan.localToken,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-    ...claudeModelEnv(plan.providers, selected, plan.autoModeModel),
+    ...claudeModelEnv(plan.providers, selected, plan.autoModeModel, { haikuModel: plan.haikuModel, opusModel: plan.opusModel }),
     ...Object.fromEntries(CLEAR_ENV.map(k => [k, ""])), ...Object.fromEntries(CLOUD_ENV.map(k => [k, "0"])) };
   return [
     ...Object.entries(settings).map(([key, value]) => ({ file: t.settings, path: [key], after: present(value) })),

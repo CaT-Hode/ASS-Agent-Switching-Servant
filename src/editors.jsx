@@ -210,6 +210,8 @@ export function ProviderEditor({
           ...provider,
           apiKey: "",
           extraHeaders: undefined,
+          anthropicBetaMode: provider.anthropicBetaMode || "auto",
+          protocolPaths: { ...(provider.protocolPaths || {}) },
           balance: { preset: "auto", ...provider.balance },
         }
       : {
@@ -218,6 +220,8 @@ export function ProviderEditor({
           wireApi: "openai-chat",
           brand: "generic",
           network: "system",
+          anthropicBetaMode: "auto",
+          protocolPaths: {},
           apiKey: "",
           models: [],
           enabled: true,
@@ -237,6 +241,7 @@ export function ProviderEditor({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
+  const setProtoPath = (protocol, v) => setDraft((d) => ({ ...d, protocolPaths: { ...(d.protocolPaths || {}), [protocol]: v } }));
   const bal = (k, v) =>
     setDraft((d) => ({ ...d, balance: { ...d.balance, [k]: v } }));
   const preset = balancePresets.find((x) => x.id === draft.balance.preset);
@@ -266,7 +271,7 @@ export function ProviderEditor({
       dismissible={!busy}
     >
       <GlassSegments label="供应商设置" value={tab} onChange={setTab}
-        className="provider-editor-tabs" items={[["general", "连接配置"], ["balance", "余额接口"]]} />
+        className="provider-editor-tabs" items={[["general", "连接配置"], ["protocol", "协议高级"], ["balance", "余额接口"]]} />
       <form onSubmit={save}>
         {tab === "general" ? (
           <>
@@ -359,6 +364,55 @@ export function ProviderEditor({
               />
               启用此供应商
             </label>
+          </>
+        ) : tab === "protocol" ? (
+          <>
+            <Field
+              label="anthropic-beta 请求头过滤"
+              hint="智能过滤仅保留通用安全 beta 标志，避免第三方 Anthropic 兼容网关因 Claude Code 私有标志返回 400。"
+            >
+              <GlassFormSelect
+                label="anthropic-beta 请求头过滤"
+                value={draft.anthropicBetaMode || "auto"}
+                options={[
+                  { value: "auto", label: "自动（官方透传 / 第三方剔除 Claude Code 私有标志）" },
+                  { value: "safe-only", label: "严格白名单（仅保留缓存/思考等通用标志）" },
+                  { value: "passthrough", label: "原样透传全部 anthropic-beta" },
+                  { value: "strip", label: "全部移除 anthropic-beta" },
+                ]}
+                onValueChange={(value) => set("anthropicBetaMode", value)}
+              />
+            </Field>
+            <Field
+              label="自定义 Responses 端点路径（可选）"
+              hint="留空使用默认 /v1/responses；可填以 / 开头的站内路径或完整 HTTPS 地址。"
+            >
+              <GlassTextField
+                placeholder="/v1/responses"
+                value={draft.protocolPaths?.["openai-responses"] || ""}
+                onChange={(e) => setProtoPath("openai-responses", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="自定义 Chat Completions 端点路径（可选）"
+              hint="留空使用默认 /v1/chat/completions。"
+            >
+              <GlassTextField
+                placeholder="/v1/chat/completions"
+                value={draft.protocolPaths?.["openai-chat"] || ""}
+                onChange={(e) => setProtoPath("openai-chat", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="自定义 Anthropic Messages 端点路径（可选）"
+              hint="例如非标网关的 /anthropic/v1/messages；留空按默认规则推导。"
+            >
+              <GlassTextField
+                placeholder="/anthropic/v1/messages"
+                value={draft.protocolPaths?.anthropic || ""}
+                onChange={(e) => setProtoPath("anthropic", e.target.value)}
+              />
+            </Field>
           </>
         ) : (
           <>

@@ -21,3 +21,25 @@ function run(command, args) {
 run('cargo', ['build', '--locked', '--release', '--target', target, '--target-dir', 'target']);
 run('wasm-bindgen', ['--target', 'web', '--no-typescript', '--out-dir', '.generated',
   path.join('target', target, 'release', 'ass_frontend.wasm')]);
+
+// Exercise the shipped adapter and binary together. Empty tables cannot detect
+// a disagreement about the number of statistics per request.
+const wasm = await import('../frontend-rust/.generated/ass_frontend.js');
+wasm.initSync({ module: readFileSync(path.join(root, '.generated', 'ass_frontend_bg.wasm')) });
+const { prepareMonitorRows, rustMonitorView, summarizeRequests } = await import('../src/request-monitor-view.mjs');
+const now = Date.now();
+const row = { time: new Date(now).toISOString(), client: 'pi', model: 'fixture', ok: true,
+  usage: { inputTokens: 101, outputTokens: 25, reasoningTokens: 7, cacheReadTokens: 81 },
+  visibleMs: 2000, visibleTokens: 18, tps: 9, tpsEstimated: true };
+const archived = { time: row.time, model: row.model, client: row.client, stats: summarizeRequests([row]).total };
+const details = prepareMonitorRows(wasm, [row]);
+const archive = prepareMonitorRows(wasm, [archived]);
+try {
+  const options = { provider: 'all', client: 'all', status: 'all', range: 'day' };
+  const result = rustMonitorView(wasm, details, archive, [row], options, 'model', now);
+  const { deepStrictEqual } = await import('node:assert/strict');
+  deepStrictEqual(result?.summary.total, summarizeRequests([row, archived]).total, 'Request monitor WASM and JS statistics must agree');
+} finally {
+  details?.free();
+  archive?.free();
+}

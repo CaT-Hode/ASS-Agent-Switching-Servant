@@ -5,7 +5,8 @@ export * from '../core/request-monitor-view.mjs';
 
 const STAT_KEYS = Object.keys(emptyStats());
 const STAT_COLUMNS = new Map(STAT_KEYS.map((key, index) => [key, index + 1]));
-const BOOLEAN_STATS = new Set(['liveEstimated', 'tpsEstimated']);
+// Rust sums every column. Decode flags by name, independent of their position.
+const BOOLEAN_STATS = new Set(Object.entries(emptyStats()).filter(([, value]) => typeof value === 'boolean').map(([key]) => key));
 const STATUS_CODES = new Map(['running', 'observed', 'success', 'failed'].map((status, index) => [status, index]));
 const ROW_FIELDS = 9;
 
@@ -64,14 +65,18 @@ export function prepareMonitorRows(wasm, rows) {
     }
     count++;
   }
-  return new wasm.MonitorRows(fields.subarray(0, count * ROW_FIELDS), numbers.subarray(0, count * (STAT_KEYS.length + 1)), labels);
+  try {
+    return new wasm.MonitorRows(fields.subarray(0, count * ROW_FIELDS), numbers.subarray(0, count * (STAT_KEYS.length + 1)), labels);
+  } catch {
+    return null; // Use the JS monitor when the loaded WASM rejects the snapshot.
+  }
 }
 
 function unpackStats(values) {
   const stats = {};
   for (let i = 0; i < STAT_KEYS.length; i++) {
     const key = STAT_KEYS[i];
-    stats[key] = BOOLEAN_STATS.has(key) ? values[i] === 1 : values[i];
+    stats[key] = BOOLEAN_STATS.has(key) ? values[i] > 0 : values[i];
   }
   return stats;
 }
@@ -80,7 +85,12 @@ export function rustMonitorView(wasm, details, archive, rows, options, group, no
   if (!details || !archive) return null;
   const filter = { provider: options.provider, client: options.client, status: options.status,
     diagnostics: !!options.diagnostics, search: (options.search || '').trim().toLowerCase() };
-  const view = wasm.requestMonitorView(details, archive, filter, now, requestRangeMs(options.range), group === 'provider');
+  let view;
+  try {
+    view = wasm.requestMonitorView(details, archive, filter, now, requestRangeMs(options.range), group === 'provider');
+  } catch {
+    return null;
+  }
   return {
     rows: view.indices.map(index => rows[index]),
     summary: {

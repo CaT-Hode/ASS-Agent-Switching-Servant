@@ -244,6 +244,18 @@ function Diagnostics({ state, providers, act, busy }) {
     </>
   );
 }
+class PageBoundary extends React.Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <div className="error-box" role="alert">
+      <p>{this.props.title}加载失败，可重试或从左侧切换页面。</p>
+      <AssButton onClick={() => this.setState({ failed: false })}>重试</AssButton>
+    </div>;
+  }
+}
+
 function App() {
   useIconMotion();
   useSystemTheme();
@@ -454,7 +466,7 @@ function App() {
           />
           </Suspense>
         )}
-        <div className="page-content">{view === "overview" ? (
+        <div className="page-content"><PageBoundary key={view} title={title}>{view === "overview" ? (
           <Overview
             {...{ state, act, setView, setClientTarget }}
             onOpenUsageConversation={target => {
@@ -505,7 +517,7 @@ function App() {
           </Suspense>
         ) : (
           <Diagnostics {...{ state, providers, act, busy }} />
-        )}</div>
+        )}</PageBoundary></div>
       </main>
       {connectionRequest && (
         <Suspense fallback={null}>

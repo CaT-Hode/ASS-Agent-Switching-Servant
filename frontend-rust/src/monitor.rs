@@ -3,9 +3,8 @@ use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
 const FIELDS: usize = 9;
-const STATS: usize = 29;
-const LIVE_ESTIMATED: usize = 6;
-const TPS_ESTIMATED: usize = 23;
+// One value per emptyStats() field. The frontend build checks the actual WASM layout.
+const STATS: usize = 30;
 const HOUR: f64 = 3_600_000.0;
 const BUCKETS: usize = 30;
 const INDEX: usize = 0;
@@ -140,8 +139,6 @@ fn add(stats: &mut Statistics, values: &[f64]) {
     for (total, &value) in stats.iter_mut().zip(values) {
         *total += value;
     }
-    stats[LIVE_ESTIMATED] = stats[LIVE_ESTIMATED].min(1.0);
-    stats[TPS_ESTIMATED] = stats[TPS_ESTIMATED].min(1.0);
 }
 
 fn push_unique<'a>(set: &mut Vec<&'a str>, value: &'a str) {

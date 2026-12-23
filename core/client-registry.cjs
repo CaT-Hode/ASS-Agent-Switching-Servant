@@ -49,6 +49,7 @@ const CLIENTS = {
   freehand: {
     name: "Freehand",
     route: "freehand",
+    usage: "monitor",
     wsl: true,
   },
   dsh: {

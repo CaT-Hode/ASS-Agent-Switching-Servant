@@ -77,10 +77,9 @@ async function projectRoots(projects, home, previous = {}) {
     }));
     for (let index = 0; index < batch.length; index++) for (const entry of lists[index]) {
       const dir = batch[index];
-      // Project runners can move a native Claude JSONL out of its live profile
-      // when they archive a run. It keeps the original assistant message IDs.
+      // The archive format can be shared by different harnesses.
       if (entry.isFile() && entry.name === 'transcript.jsonl') {
-        roots.push({ client: 'claude', dir, transcript: true }); continue;
+        roots.push({ client: 'transcript', dir, transcript: true }); continue;
       }
       if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP.has(entry.name.toLowerCase())) continue;
       const child = path.join(dir, entry.name);
@@ -138,8 +137,11 @@ async function discover(options, previous = {}, run = execute) {
     partial ||= projectPartial;
   }
   const unique = new Map();
-  for (const root of roots) if (CLIENTS.includes(root.client) && typeof root.dir === 'string' && path.isAbsolute(root.dir))
-    unique.set(root.client + '\0' + pathKey(root.dir) + '\0' + !!root.sessionDir + '\0' + !!root.transcript, root);
+  for (const root of roots) {
+    if ((!root.transcript && !CLIENTS.includes(root.client)) || typeof root.dir !== 'string' || !path.isAbsolute(root.dir)) continue;
+    const client = root.transcript ? 'transcript' : root.client;
+    unique.set(client + '\0' + pathKey(root.dir) + '\0' + !!root.sessionDir, { ...root, client });
+  }
   const saved = { roots: [...unique.values()], projects: [...new Map(projects.filter(p => typeof p === 'string' && path.isAbsolute(p)).map(p => [pathKey(p), p])).values()], scannedAt, projectPartial, projectScan };
   const active = saved.roots.filter(r => {
     const distro = distroOf(r.dir);
@@ -152,7 +154,7 @@ async function discover(options, previous = {}, run = execute) {
   if (options.incremental && active.length > batch) {
     const live = [], archived = [];
     for (const root of active) {
-      if (liveRoots.has(pathKey(root.dir)) || root.client !== 'claude') live.push(root);
+      if (liveRoots.has(pathKey(root.dir)) || !['claude', 'transcript'].includes(root.client)) live.push(root);
       else archived.push(root);
     }
     if (archived.length > batch) {

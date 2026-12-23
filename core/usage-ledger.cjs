@@ -4,10 +4,12 @@ const { DatabaseSync } = require('node:sqlite');
 const { isDeepStrictEqual: equal } = require('node:util');
 const { aggregateUsage } = require('./usage-readers.cjs');
 
-const ledgerFile = directory => path.join(directory, 'usage-daily.sqlite');
+// An older running desktop keeps flushing its in-memory pre-reconciliation
+// snapshot. Import that ledger once and give the new writer its own file.
+const ledgerFile = directory => path.join(directory, 'usage-daily-v2.sqlite');
 
 function read(directory, readDatabase) {
-  const file = ledgerFile(directory);
+  const file = fs.existsSync(ledgerFile(directory)) ? ledgerFile(directory) : path.join(directory, 'usage-daily.sqlite');
   if (!fs.existsSync(file)) return null;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
@@ -57,6 +59,7 @@ function retainObservations(ledger, cache) {
 function saveUsageLedger(directory, { timeZone, from, to }, records, superseded, previous) {
   // Keep the normalized usage identities with each date. A restored log can
   // replace the matching observations while leaving other records on that day.
+  if (!fs.existsSync(ledgerFile(directory))) previous = undefined;
   const days = new Map();
   for (const row of records.values()) {
     if (!days.has(row.day)) days.set(row.day, []);
@@ -74,12 +77,12 @@ function saveUsageLedger(directory, { timeZone, from, to }, records, superseded,
   try {
     db.exec(`
       PRAGMA busy_timeout = 3000;
+      BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS usage_days (
         zone TEXT NOT NULL, day TEXT NOT NULL, totals TEXT NOT NULL, records TEXT NOT NULL,
         PRIMARY KEY (zone, day)
       );
       CREATE TABLE IF NOT EXISTS codex_superseded (key TEXT PRIMARY KEY);
-      BEGIN IMMEDIATE;
     `);
     try {
       const write = db.prepare(`INSERT INTO usage_days (zone, day, totals, records) VALUES (?, ?, ?, ?)

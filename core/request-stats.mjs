@@ -9,7 +9,7 @@ export const requestOK = row => row.taskOk ?? row.ok ?? false;
 export const isNativeObservation = row => row.protocol === 'antigravity-native' ||
   row.observation === 'antigravity-transcript' || row.observation === 'antigravity-hook';
 export function emptyStats() {
-  return { calls: 0, completed: 0, observed: 0, running: 0, liveTps: 0, liveTpsSamples: 0, liveEstimated: false, passed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usageSamples: 0,
+  return { calls: 0, completed: 0, observed: 0, running: 0, liveTps: 0, liveTpsSamples: 0, liveEstimated: false, passed: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, usageSamples: 0,
     inputSamples: 0, outputSamples: 0, cacheReadSamples: 0, cacheWriteSamples: 0,
     cacheSamples: 0, cachedInput: 0, cacheReadForRate: 0, tpsSamples: 0, visibleTokens: 0, visibleMs: 0, tpsEstimated: false,
     endToEndSamples: 0, endToEndOutput: 0, endToEndMs: 0, ttftSamples: 0, ttftTotal: 0 };
@@ -40,6 +40,7 @@ export function addRequestStats(stats, row) {
   if (known(usage?.inputTokens) || known(usage?.outputTokens)) stats.usageSamples++;
   if (known(usage?.inputTokens)) { stats.input += usage.inputTokens; stats.inputSamples++; }
   if (known(usage?.outputTokens)) { stats.output += usage.outputTokens; stats.outputSamples++; }
+  if (known(usage?.reasoningTokens)) stats.reasoning += usage.reasoningTokens;
   if (known(usage?.cacheWriteTokens)) { stats.cacheWrite += usage.cacheWriteTokens; stats.cacheWriteSamples++; }
   if (known(usage?.cacheReadTokens)) { stats.cacheRead += usage.cacheReadTokens; stats.cacheReadSamples++; }
   if (known(usage?.cacheReadTokens) && known(usage?.inputTokens)) {

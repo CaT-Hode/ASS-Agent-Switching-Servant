@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const hash = (value) => crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 24);
+const requestUsageKey = ({ client, day, hour, model }) => hash(JSON.stringify(["monitor", client, day, hour, model]));
 const known = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const num = (v) => known(v) ? v : 0;
 const label = (v) => typeof v === "string" && v.length <= 200 && !/[\x00-\x1f]/.test(v) ? v : "未标注";
@@ -25,4 +26,4 @@ function normalized(input, output, cacheRead, cacheWrite, reasoning, includesCac
   return { input, output: num(output), cacheRead: Math.min(input, cacheRead),
     cacheWrite: Math.min(Math.max(0, input - cacheRead), cacheWrite), reasoning: Math.min(num(output), num(reasoning)) };
 }
-module.exports = { hash, known, num, label, dayKey, localHour, normalized, usageWindow };
+module.exports = { hash, requestUsageKey, known, num, label, dayKey, localHour, normalized, usageWindow };

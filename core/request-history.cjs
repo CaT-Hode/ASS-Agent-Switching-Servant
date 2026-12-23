@@ -4,6 +4,8 @@ const { requestTps, visibleOutputTokens } = require('./request-metrics.cjs');
 const { emptyStats, addRequestStats, isNativeObservation, requestOK, requestRangeMs, visibleTps } = require('./request-stats.mjs');
 const { failureDetails } = require('./diagnostic-failure.cjs');
 const { upstreamRequestId } = require('./http-passthrough.cjs');
+const { dayKey, localHour, label, requestUsageKey } = require('./usage-common.cjs');
+const usageClients = new Set(require('./client-registry.cjs').ids('usage'));
 const MAX_RECORDS = 200;
 const DAY_MS = 86400000;
 const WRITE_ERROR = '请求历史写入失败，当前运行的监控仍可用，重启后可能缺少记录。';
@@ -57,6 +59,7 @@ function publicRecord(record) {
 }
 class RequestHistory {
   constructor(dataDir) {
+    this.usageHours = new Map();
     this.rows = []; this.revision = 0; this.error = ''; this.lastId = 0;
     this.pending = new Map(); this.dirtyBuckets = new Map();
     this.archive = new Map(); this.archived = 0;
@@ -90,6 +93,7 @@ class RequestHistory {
       this.db.exec('PRAGMA synchronous = FULL');
       this.prepareWrites();
       this.prepareArchive(version);
+      for (const row of this.rows) this.indexUsage(row);
     } catch {
       this.close();
       this.error = this.archiveReadError || WRITE_ERROR;
@@ -149,6 +153,7 @@ class RequestHistory {
           const value = JSON.parse(bucket);
           this.archived += value.stats.calls;
           this.indexBucket(value);
+          this.indexUsage(value);
         }
       } catch (error) {
         // Preserve the readable prefix if a legacy database contains a damaged record.
@@ -171,6 +176,7 @@ class RequestHistory {
     } catch {
       // The existing archive is still readable if its optional index cannot be written.
     }
+    if (version === 0) for (const bucket of this.archive.values()) this.indexUsage(bucket);
     this.archive = null;
   }
   transaction(write) {
@@ -191,6 +197,22 @@ class RequestHistory {
     if (Number.isFinite(time)) this.archiveDays.add(Math.floor(time / DAY_MS));
     this.providers.add(bucket.source || '未标注');
     this.clients.add(bucket.client || 'unknown');
+  }
+  // Reuse the startup pass. Count once at append, never again on retirement.
+  indexUsage(row) {
+    if (!usageClients.has(row.client) || isNativeObservation(row) || row.operation === 'count_tokens' || row.inProgress) return;
+    const day = dayKey(row.time), hour = localHour(row.time), model = label(row.model);
+    if (!day || hour == null) return;
+    const key = requestUsageKey({ client: row.client, day, hour, model });
+    if (!this.usageHours.has(key))
+      this.usageHours.set(key, { key, client: row.client, day, hour, model, stats: emptyStats() });
+    addRequestStats(this.usageHours.get(key).stats, row);
+  }
+  usageSnapshot() {
+    return Array.from(this.usageHours.values(), ({ stats, ...row }) => ({
+      ...row, calls: stats.calls, input: stats.input, output: stats.output,
+      cacheRead: stats.cacheRead, cacheWrite: stats.cacheWrite, reasoning: stats.reasoning,
+    }));
   }
   archiveFor(range, now) {
     const duration = requestRangeMs(range);
@@ -250,7 +272,7 @@ class RequestHistory {
   append(record) {
     const row = publicRecord(record);
     if (!row) return;
-    this.accept(row); this.revision++;
+    this.accept(row); this.indexUsage(row); this.revision++;
     if (!this.db) return;
     const id = ++this.lastId, oldest = id - MAX_RECORDS;
     this.pending.set(id, row);

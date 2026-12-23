@@ -15,6 +15,7 @@ const CLIENTS = clientIds("usage");
 const CODEX_CACHE_VERSION = 4;
 const USAGE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'calls'];
 const FILE_SOURCES = {
+  freehand: { format: 'ASS 请求监控', paths: () => [] },
   dsh: { format: 'DSH cost-meter 日账本', name: 'storages/cost-meter/ledger.json', read: readDsh },
   opencode: { format: 'OpenCode SQLite', name: 'opencode.db', read: readOpenCode, wal: true },
   zcode: { format: 'ZCode SQLite · 原生保留 30 天，已读取历史本地留存', paths: extra.zcodeFiles, read: extra.readZCode, wal: true },
@@ -36,6 +37,7 @@ function codexUsage(u) {
 // Stable precedence for revisions/copies; filesystem enumeration is never a tie-breaker.
 function newerUsage(a, b) {
   if (!b) return true;
+  if (a.updatedAt === b.updatedAt && !!a.attributed !== !!b.attributed) return !!a.attributed;
   const score = r => [r.updatedAt || r.at || 0, r.fileUpdatedAt || 0, r.input + r.output];
   const left = score(a), right = score(b);
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return left[i] > right[i];
@@ -162,8 +164,10 @@ function parser(client, fileKey) {
         const m = x.message,
           u = m.usage;
         if (!known(u.input_tokens) || !known(u.output_tokens)) return;
-        model = m.model;
-        provider = "anthropic";
+        const origin = x.harness || m.harness || x.client;
+        const explicit = CLIENTS.includes(origin);
+        model = m.model || x.model;
+        provider = explicit ? (m.provider || x.provider) : "anthropic";
         session = x.sessionId || session;
         // Streaming revisions of the same message replace, not add, usage.
         put(
@@ -176,6 +180,7 @@ function parser(client, fileKey) {
             u.cache_creation_input_tokens,
             0,
           ),
+          explicit ? { client: origin, attributed: true } : {},
         );
       } else if (client === "pi") {
         if (x.type === "session") {
@@ -365,7 +370,7 @@ function filesUnder(dir, found, depth = 0, status) {
 }
 function rootsFor(client, options) {
   if (client === "kimi") return extra.rootsFor(client, options);
-  if (client === "zcode" || client === "antigravity") return [];
+  if (client === "zcode" || client === "antigravity" || client === "freehand") return [];
   const dirs = nativeLocations(
     client,
     options.home,
@@ -383,6 +388,92 @@ function rootsFor(client, options) {
       if (entry.isDirectory() && !entry.isSymbolicLink() && /^[a-f0-9]{24}$/.test(entry.name)) dirs.push(path.join(owned, entry.name));
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   return [...new Set(dirs)];
+}
+// An assistant transcript is a wire format, not proof of which client ran.
+// Keep the original message key so archived copies replace the old ledger row.
+function attributeTranscripts(records, cache, roots, unavailable) {
+  const tasks = new Map();
+  for (const root of roots) {
+    if (!root.transcript || unavailable.has(locations.distroOf(root.dir))) continue;
+    const entry = cache[hash('claude\0' + path.join(root.dir, 'transcript.jsonl'))];
+    if (!entry?.rows?.length) continue;
+    const role = path.basename(root.dir).replace(/[-_]?\d+$/, '');
+    const parent = path.dirname(root.dir);
+    const file = path.join(path.basename(parent) === 'missions' ? path.dirname(parent) : root.dir, 'task.json');
+    if (!tasks.has(file)) {
+      let task;
+      try {
+        const stat = fs.lstatSync(file);
+        if (stat.isFile() && stat.size <= 4 * 1024 * 1024) {
+          safePath(file);
+          task = JSON.parse(fs.readFileSync(file, 'utf8'));
+        }
+      } catch { /* Standalone native transcripts need no project metadata. */ }
+      tasks.set(file, task);
+    }
+    const task = tasks.get(file);
+    const binding = task?.harnesses?.[path.basename(root.dir)] ?? task?.harnesses?.[role] ?? task;
+    if (!CLIENTS.includes(binding?.harness)) continue;
+    for (const original of entry.rows) {
+      const row = records.get(original.key);
+      if (!row || row.attributed || row.client !== 'claude') continue;
+      const client = binding.harness;
+      const model = row.model === '未标注' ? label(binding.model) : row.model;
+      if (client === row.client && model === row.model) continue;
+      records.set(row.key, { ...row, client, model, provider: label(binding.provider), attributed: true });
+    }
+  }
+}
+
+// Minute archives have no per-call IDs. Match full model IDs first, and only
+// accept a short name when unique. Reconcile within a day to tolerate an
+// assistant timestamp and its HTTP completion falling in adjacent hours.
+function reconcileUsage(records, requests, from, to) {
+  const groups = new Map(), aliases = new Map(), clients = new Set();
+  const key = (r, model) => JSON.stringify([r.client, r.day, model]);
+  const name = r => label(r.model).replace(/^ASS_[^:]+::/i, '');
+  for (const row of requests) {
+    if (row.day < from || row.day > to || !CLIENTS.includes(row.client)) continue;
+    clients.add(row.client);
+    records.delete(row.key);
+    const model = name(row), id = key(row, model);
+    if (!groups.has(id)) groups.set(id, { hours: new Map(), native: [] });
+    const group = groups.get(id), alias = key(row, model.split('/').at(-1));
+    aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== group ? null : group);
+    const prev = group.hours.get(row.hour);
+    if (!prev) group.hours.set(row.hour, { ...row });
+    else for (const field of USAGE_FIELDS) prev[field] += row[field];
+  }
+  for (const row of records.values()) {
+    if (!clients.has(row.client) || row.monitor) continue;
+    if (row.client === 'pi' && !row.attributed && !/^ass-[a-f0-9]{16}-(chat|responses|messages)$/.test(row.provider)) continue;
+    const model = name(row);
+    const group = groups.get(key(row, model)) ?? aliases.get(key(row, model));
+    if (group) group.native.push(row);
+  }
+  for (const { hours, native } of groups.values()) {
+    const ordered = [...hours.values()].sort((a, b) => a.hour - b.hour);
+    for (const field of USAGE_FIELDS) {
+      let excess = 0;
+      for (const row of native) {
+        const bucket = hours.get(row.hour);
+        const used = Math.min(bucket?.[field] || 0, row[field]);
+        if (used) bucket[field] -= used;
+        excess += row[field] - used;
+      }
+      for (const bucket of ordered) {
+        const used = Math.min(bucket[field], excess);
+        bucket[field] -= used;
+        excess -= used;
+      }
+    }
+    for (const row of ordered) {
+      if (!row.calls && !row.input && !row.output) continue;
+      const usage = normalized(row.input, row.output, row.cacheRead, row.cacheWrite, row.reasoning, true);
+      records.set(row.key, { ...row, ...usage, provider: 'ASS', monitor: true });
+    }
+  }
+  return clients;
 }
 async function scan(options, previousCache = {}, previousLocations = {}, onRecords, retained = {}) {
   const cache = {},
@@ -413,7 +504,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
   };
   for (const client of CLIENTS) {
     const spec = FILE_SOURCES[client], cacheVersion = client === 'codex' ? CODEX_CACHE_VERSION : 3;
-    const previousCount = records.size;
+
     for (const row of retained.byClient?.get(client) || []) putRecord(row, row.fileUpdatedAt);
     const source = {
       client,
@@ -428,7 +519,8 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
       filesUnder(path.resolve(options.env.PI_CODING_AGENT_SESSION_DIR.replace(/^~(?=[/\\]|$)/, options.home)), files, 0, source);
     let roots;
     try { roots = [...new Set([...rootsFor(client, options), ...discovery.roots.filter(r => r.client === client && !r.sessionDir && !r.transcript).map(r => r.dir)])]; } catch { roots = []; source.partial = true; }
-    for (const root of discovery.roots.filter(r => r.client === client)) {
+    // Archive files share the assistant wire decoder and legacy cache key.
+    for (const root of discovery.roots.filter(r => r.transcript ? client === 'claude' : r.client === client)) {
       if (root.transcript) files.push(path.join(root.dir, 'transcript.jsonl'));
       else if (root.sessionDir) filesUnder(root.dir, files, 0, source);
     }
@@ -524,14 +616,19 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
         if (row.client === 'codex' && (codexSuperseded.has(key) || codexIdentities.has(row.codexReplayOf))) records.delete(key);
       }
     }
-    // Each reader uses its client namespace, including retained WSL records.
-    source.records = records.size - previousCount;
-    source.status = source.partial
-      ? "partial"
-      : source.records
-        ? "ready"
-        : "empty";
     sources.push(source);
+  }
+  attributeTranscripts(records, cache, discovery.saved.roots || discovery.roots, discovery.unavailable);
+  const monitored = reconcileUsage(records, options.requestUsage || [], from, to);
+  const counts = new Map();
+  for (const row of records.values()) counts.set(row.client, (counts.get(row.client) || 0) + 1);
+  for (const source of sources) {
+    source.records = counts.get(source.client) || 0;
+    if (monitored.has(source.client)) {
+      if (source.client !== 'freehand') source.format += ' + ASS 请求监控';
+      source.files++;
+    }
+    source.status = source.partial ? 'partial' : source.records ? 'ready' : 'empty';
   }
   const rows = aggregateUsage(records);
   onRecords?.(records, codexSuperseded);
@@ -539,6 +636,7 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
     cache,
     locations: discovery.saved,
     snapshot: {
+      reconciled: true,
       rows,
       sources,
       from,
@@ -616,6 +714,8 @@ module.exports = {
   readOpenCode,
   readDsh,
   aggregateUsage,
+  attributeTranscripts,
+  reconcileUsage,
   purgeAntigravityUsageCache,
   scan,
 };

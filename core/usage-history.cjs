@@ -16,8 +16,8 @@ class UsageHistory {
     const cached = this.readCache() || null;
     const excluded = excludedAntigravityUsageSessions(dataDir);
     this.initial = purgeAntigravityUsageCache(cached, excluded);
-    this.state = this.initial?.snapshot || { rows: [], sources: [], updatedAt: null };
-    if (!this.initial) {
+    this.state = this.initial?.snapshot?.reconciled ? this.initial.snapshot : { rows: [], sources: [], updatedAt: null };
+    if (!this.initial?.snapshot?.reconciled) {
       try { this.state.rows = readUsageDays(dataDir, usageWindow(getOptions().now), excluded) || []; }
       catch { this.state.error = "用量日归档读取失败，保留原文件"; }
     }

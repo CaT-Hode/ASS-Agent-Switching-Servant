@@ -1205,6 +1205,7 @@ else {
         crypto: safeStorage,
         onChange: push,
         getOptions: () => ({
+          requestUsage: requestHistory.usageSnapshot(),
           dataDir,
           home: harnesses.nativeHome,
           env: harnesses.nativeEnv,

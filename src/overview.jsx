@@ -782,8 +782,8 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
           </div>
         ))}
         <p>
-          DSH 使用已有 cost-meter
-          账本的日期范围；不重复叠加路由日志。按客户端、模型汇总，不猜测历史请求使用的登录账户。
+          各客户端按模型和本地日期核对会话与请求监控。监控补齐的差额不分配给具体会话。
+          DSH 使用 cost-meter 日账本。没有共同请求标识时按汇总差额估算，可能无法区分同一模型的直连与转发请求。
         </p>
       </details>
     </div>

@@ -225,3 +225,44 @@ test('Pi WSL sync projects the Windows default and bridges the same providers an
   assert.deepEqual(JSON.parse(files[authFile]), authBaseline);
   assert.deepEqual(JSON.parse(files[settingsFile]), settingsBaseline);
 });
+
+test('Pi overview reconciles archived and recent requests with late session files and daily history', async t => {
+  const { RequestHistory } = require('../core/request-history.cjs');
+  const { scan } = require('../core/usage-readers.cjs');
+  const { retainObservations, saveUsageLedger, loadUsageLedger } = require('../core/usage-ledger.cjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ass-pi-usage-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const history = new RequestHistory(home);
+  const time = new Date().toISOString(), model = 'deepseek/deepseek-flash';
+  const row = { client: 'pi', source: 'MICO', model, time, ok: true,
+    usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 80, reasoningTokens: 4 } };
+  history.append(row);
+  for (let i = 0; i < 198; i++) history.append({ ...row, client: 'codex' });
+  history.append({ ...row, operation: 'count_tokens' });
+  history.append(row);
+  const requestUsage = history.usageSnapshot();
+  history.close();
+  const restored = new RequestHistory(home);
+  assert.deepEqual(restored.usageSnapshot(), requestUsage);
+  restored.close();
+  const options = { requestUsage, home, dataDir: home, env: {}, codexDir: path.join(home, '.codex') };
+  let records;
+  const read = async retained => (await scan(options, {}, {}, value => { records = value; }, retained)).snapshot;
+  const first = await read();
+  const pi = first.rows.filter(r => r.client === 'pi');
+  assert.equal(pi.length, 1);
+  assert.equal(pi[0].model, model);
+  assert.deepEqual([pi[0].calls, pi[0].input, pi[0].output, pi[0].cacheRead, pi[0].reasoning], [2, 200, 20, 160, 8]);
+  saveUsageLedger(home, first, records, new Set());
+  const retained = retainObservations(loadUsageLedger(home, first));
+  const sessions = path.join(home, '.pi', 'agent', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  const message = (id, provider) => JSON.stringify({ type: 'message', id, timestamp: time,
+    message: { role: 'assistant', model, provider, usage: { input: 20, cacheRead: 80, output: 10 } } });
+  fs.writeFileSync(path.join(sessions, 'pi.jsonl'), [message('one', providerId(provider, 'openai-chat')),
+    message('two', 'direct')].join('\n'));
+  const rows = (await read(retained)).rows.filter(r => r.client === 'pi');
+  assert.equal(rows.reduce((n, r) => n + r.calls, 0), 3);
+  assert.equal(rows.reduce((n, r) => n + r.input, 0), 300);
+  assert.equal(rows.find(r => r.provider === 'ASS').input, 100);
+});

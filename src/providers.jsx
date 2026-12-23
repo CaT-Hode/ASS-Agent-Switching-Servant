@@ -14,10 +14,9 @@ import {
 } from "./icons.jsx";
 import { DialogButton, Modal, ProviderEditor, protocols } from "./editors.jsx";
 import { AssButton } from "./ass-button.jsx";
-import { ModelEditor, ModelImageSwitch, generationDefaults, protocolForId } from "./model-editor.jsx";
+import { ModelEditor, ModelImageSwitch, ModelProtocolSelect, generationDefaults, protocolForId } from "./model-editor.jsx";
 import { GlassSearchField, GlassTextField } from "./glass-text-field.jsx";
 import { GlassSelect } from "./vendor/liquid-glass/glass-select";
-import { GlassFormSelect } from "./glass-form-select.jsx";
 import { GlassCheckbox } from "./glass-checkbox.jsx";
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./vendor/liquid-glass/glass-button-group";
 import "./liquid-glass.css";
@@ -218,10 +217,6 @@ const InlineModel = memo(function InlineModel({
   const decision = value.wireApi === "systemone";
   const control = key => providerGlassProps(providerGlassKey(model.model, key), active, retiring);
   const popup = key => ({ ...control(key), ...providerPopupProps(providerGlassKey(model.model, key), setPopup), fillFromCss: true });
-  const select = key => {
-    const { className: triggerClassName, ...props } = popup(key);
-    return { ...props, triggerClassName };
-  };
   const update = (key, next) => {
     setError("");
     setMessage("");
@@ -324,21 +319,9 @@ const InlineModel = memo(function InlineModel({
         </label>
         <div className="inline-model-field">
           <span>初始接口</span>
-          <GlassFormSelect
-            label={model.model + " 接口类型"}
-            {...select("protocol")}
-            title={
-                p.id === "official" ? "官方订阅接口固定为 Responses" : decision ? "Decision · SystemOne 结构化决策" : "注入时按模型检测结果自动选择"
-            }
-            value={value.wireApi}
-            onValueChange={value => update("wireApi", value)}
-            disabled={disabled}
-            options={Object.entries(protocols)
-              .filter(
-                ([id]) => p.id !== "official" || id === "openai-responses",
-              )
-              .map(([value, label]) => ({ value, label }))}
-          />
+          <ModelProtocolSelect provider={p} label={model.model + " 接口类型"}
+            value={value.wireApi} disabled={disabled}
+            onValueChange={next => update("wireApi", next)} />
         </div>
         {decision ? <label className="model-endpoint">
           上游请求地址
@@ -365,14 +348,10 @@ const InlineModel = memo(function InlineModel({
         </label>
         <div className="inline-model-field">
           <span>默认思维强度</span>
-          <GlassFormSelect
-            label={model.model + " 默认思维强度"}
-            {...select("effort")}
-            value={value.defaultEffort}
-            onValueChange={effort => update("defaultEffort", effort)}
-            disabled={disabled}
-            options={value.efforts.map(value => ({ value, label: value }))}
-          />
+          <select aria-label={model.model + " 默认思维强度"} value={value.defaultEffort}
+            disabled={disabled} onChange={event => update("defaultEffort", event.target.value)}>
+            {value.efforts.map(effort => <option key={effort} value={effort}>{effort}</option>)}
+          </select>
         </div>
         </>}
       </div>
@@ -400,6 +379,10 @@ const InlineModel = memo(function InlineModel({
         <div className="actions">
           {dirty ? (
             <>
+              <DialogButton type="button" disabled={disabled} icon={<Settings2 />}
+                onClick={() => onDetails(p, model, draft)}>
+                模型详情
+              </DialogButton>
               <DialogButton
                 {...control("cancel")}
                 onClick={() => {
@@ -632,7 +615,8 @@ export function Providers({
       return next;
     });
   }, []);
-  const openModelDetails = useCallback((provider, model) => setEditor({ provider, model }), []);
+  const openModelDetails = useCallback((provider, model, inlineDraft) =>
+    setEditor({ provider, model: inlineDraft?.original || model, inlineDraft }), []);
   return (
     <>
       <section className="provider-gallery" aria-label="供应商卡片">
@@ -895,15 +879,16 @@ export function Providers({
             )
           }
           onClose={() => setEditor(null)}
-          onSave={(m) =>
-            api.call(
+          onSave={async (m) => {
+            await api.call(
               "save-model",
               editor.provider.id,
               m,
               editor.model?.model,
               editor.model || undefined,
-            )
-          }
+            );
+            if (editor.inlineDraft) discard(editor.provider.id, editor.model);
+          }}
         />
       )}
       {providerEditor && (

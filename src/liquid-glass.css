@@ -33,20 +33,12 @@
 }
 .provider-editor-tabs { margin-block-end: 16px; }
 
-:is(.ass-glass-actions, .ass-glass-button, .model-protocol-select button):not([data-glass-ready]) {
+:is(.ass-glass-actions, .ass-glass-button):not([data-glass-ready]) {
   background-color: var(--ass-control-clear);
   border: 1px solid var(--border);
   backdrop-filter: none;
 }
 
-.model-glass-editor .model-protocol-select { gap: 7px; }
-.model-protocol-select > :first-child:not(button) {
-  color: light-dark(#585858, #e7ece9);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.model-protocol-select button { border-style: solid; }
 .ass-inline-glass-select { flex: none; min-inline-size: 154px; gap: 0; }
 .ass-inline-glass-select > :first-child:not(button) {
   position: absolute;

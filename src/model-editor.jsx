@@ -9,7 +9,17 @@ import { GlassSwitch } from "./glass-switch.jsx";
 import { isDecisionModel } from "../core/decision.mjs";
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
-const initialProtocols = Object.entries(protocols).map(([value, label]) => ({ value, label }));
+export function ModelProtocolSelect({ provider, label, value, disabled, onValueChange }) {
+  const official = provider.id === "official";
+  return (
+    <select aria-label={label} value={value} disabled={disabled || official}
+      title={official ? "官方订阅接口固定为 Responses" : undefined}
+      onChange={event => onValueChange(event.target.value)}>
+      {Object.entries(protocols).map(([id, name]) =>
+        (!official || id === "openai-responses") && <option key={id} value={id}>{name}</option>)}
+    </select>
+  );
+}
 export const generationDefaults = {
   contextWindow: 272000,
   contextSource: "输入模型名称后自动匹配",
@@ -19,7 +29,7 @@ export const generationDefaults = {
 };
 
 export function protocolForId(provider, id, directory, previous) {
-  const metadata = directory?.models.find(m => m.model === id.trim());
+  const metadata = directory?.models?.find(m => m.model === id.trim());
   if (isDecisionModel(provider, id, metadata)) return "systemone";
   if (previous && previous !== "systemone") return previous;
   return provider.wireApi || "openai-responses";
@@ -100,6 +110,7 @@ function ModelDetailSection({
 export function ModelEditor({
   provider,
   model,
+  inlineDraft,
   onSave,
   onClose,
   className,
@@ -110,7 +121,7 @@ export function ModelEditor({
   const [section, setSection] = useState("configuration");
   const [draft, setDraft] = useState(() =>
     model
-      ? structuredClone(model)
+      ? structuredClone(inlineDraft?.value || model)
       : {
           model: "",
           displayName: "",
@@ -128,11 +139,10 @@ export function ModelEditor({
       Array.isArray(model?.stripFields) ? model.stripFields.join(", ") : "",
     ),
     [allowUltra, setAllowUltra] = useState(
-      () => model?.efforts?.includes("ultra") || false,
+      () => draft.efforts?.includes("ultra") || false,
     );
   const pending = useRef(0);
-  const previousProtocol = useRef(model?.wireApi === "systemone" ? provider.wireApi : draft.wireApi);
-  const manualProtocol = useRef(false);
+  const manualProtocol = useRef(!!inlineDraft?.manualProtocol);
   useEffect(() => () => { pending.current++; }, []);
   const dirty = !!model && JSON.stringify(draft) !== JSON.stringify(model);
   const gpt = draft.model.split("/").at(-1).toLowerCase().startsWith("gpt");
@@ -144,7 +154,6 @@ export function ModelEditor({
   const set = (key, value) => { pending.current++; setError(''); setDraft((d) => ({ ...d, [key]: value })); };
   function selectProtocol(wireApi) {
     if (!wireApi) return;
-    if (!decision) previousProtocol.current = draft.wireApi;
     pending.current++;
     manualProtocol.current = true;
     setError("");
@@ -249,17 +258,11 @@ export function ModelEditor({
                 onValueChange={(value) => set("displayName", value)}
               />
             </Field>
-            <div className="field model-protocol-field">
-              <GlassSelect
-                label="请求协议"
-                options={initialProtocols}
-                className="w-full model-protocol-select"
-                tempo="quick"
-                value={draft.wireApi}
-                disabled={busy || provider.id === "official"}
-                onValueChange={selectProtocol}
-              />
-            </div>
+            <label className="field model-protocol-field">
+              请求协议
+              <ModelProtocolSelect provider={provider} label="请求协议" value={draft.wireApi}
+                disabled={busy} onValueChange={selectProtocol} />
+            </label>
             {decision ? <Field label="上游请求地址" hint="可填站内路径或完整 HTTPS 地址。留空继承供应商的决策接口。">
               <GlassTextField value={draft.requestPath || ""} disabled={busy}
                 placeholder={provider.protocolPaths?.systemone || "/v1/systemone"}
@@ -274,19 +277,11 @@ export function ModelEditor({
               />
             </Field>}
           </div>
+          {!decision && <>
           <div className="form-section model-switches">
-            {provider.id !== "official" && <GlassSwitch size="sm" visibleLabel label="决策模型"
-              checked={decision} disabled={busy}
-              onChange={enabled => selectProtocol(enabled ? "systemone" :
-                previousProtocol.current && previousProtocol.current !== "systemone" ? previousProtocol.current : "openai-chat")} />}
-            {!decision && <ModelImageSwitch model={draft} templateSupportsImages={templateSupportsImages} disabled={busy}
-              onChange={enabled => set("supportsImages", enabled)} />}
+            <ModelImageSwitch model={draft} templateSupportsImages={templateSupportsImages} disabled={busy}
+              onChange={enabled => set("supportsImages", enabled)} />
           </div>
-          {decision ? <div className="form-section">
-            <h3>本机调用路径</h3>
-            <code className="decision-route">POST /clients/ASS/harness/{provider.id}/v1/systemone</code>
-            <p className="hint">提交上下文 state 和问题 questions，从 answers 读取选择、评分或判断概率。</p>
-          </div> : <>
           <div className="form-section">
             <div className="section-heading">
               <h3>上下文窗口</h3>

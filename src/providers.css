@@ -377,11 +377,15 @@
   flex-wrap: wrap;
   gap: 12px 24px;
 }
-.decision-route {
-  display: block;
-  margin-top: 8px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
+.model-protocol-field select,
+.provider-model-dialog .inline-model-fields select {
+  width: 100%;
+  height: 40px;
+  border-radius: 999px;
+  padding-inline: 14px;
+  background-color: light-dark(#f4f6f5, #2c2c2c);
+  color: var(--ink);
+  cursor: pointer;
 }
 .inline-model-fields > .model-endpoint {
   grid-column: span 2;

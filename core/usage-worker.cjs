@@ -1,3 +1,4 @@
+const { zstdCompressSync } = require('node:zlib');
 const { parentPort, workerData } = require("node:worker_threads");
 const { isDeepStrictEqual: equal } = require("node:util");
 const { scan } = require("./usage-readers.cjs");
@@ -36,7 +37,7 @@ parentPort.on("message", async ({ options, saveFailed, selection, port }) => {
       catch { warning = "用量日归档读取失败，保留原文件"; }
     }
     const retained = retainObservations(ledger, previous.snapshot?.timeZone === window.timeZone ? previous.cache : undefined);
-    const result = await scan(options, previous.cache, previous.locations, (value, replaced) => {
+    const result = await scan({ ...options, incremental: true }, previous.cache, previous.locations, (value, replaced) => {
       records = value;
       superseded = replaced;
     }, retained);
@@ -46,7 +47,9 @@ parentPort.on("message", async ({ options, saveFailed, selection, port }) => {
     }
     const changed = saveFailed || !equal(result.cache, previous.cache) ||
       !equal(result.locations, previous.locations) || !equal(content(result.snapshot), content(previous.snapshot));
-    const payload = changed ? JSON.stringify({ version: 2, ...result }) : undefined;
+    // Compress before crossing the worker boundary. The main process only
+    // encrypts the compact payload, even for year-long session histories.
+    const payload = changed ? 'zstd:' + zstdCompressSync(JSON.stringify({ version: 2, ...result })).toString('base64') : undefined;
     previous = result;
     const snapshot = warning ? { ...result.snapshot, error: warning } : result.snapshot;
     parentPort.postMessage({ snapshot, payload });

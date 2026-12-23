@@ -8,6 +8,7 @@ class SseMonitor {
     const frames = this.parser.feed(bytes, done, event => ['response.completed', 'response.incomplete'].includes(event.type)), output = [];
     for (const frame of frames) {
       if (this.ended) break;
+      if (frame.event.done) throw Error('上游流提前断开，收到 [DONE] 但缺少 response.completed');
       const normalized = this.toolState ? this.toolState.normalize(frame.event) : frame.event;
       const event = this.mapEvent ? this.mapEvent(normalized) : normalized;
       if (event === frame.event) output.push(frame.raw);

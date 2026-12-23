@@ -1,3 +1,7 @@
+.ass-glass-checkbox > div {
+  align-items: center;
+}
+
 .ass-glass-checkbox [role="checkbox"] {
   padding: 0;
   flex: none;
@@ -6,6 +10,7 @@
 .ass-glass-checkbox label span {
   color: inherit;
   font: inherit;
+  line-height: 18px;
 }
 
 .ass-glass-checkbox [role="checkbox"]::before {

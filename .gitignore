@@ -45,6 +45,9 @@ test-results/
 playwright-report/
 tests/*
 !tests/request-widget-preferences.test.mjs
+!tests/response-history.test.mjs
+!tests/pi-router.test.mjs
+!tests/systemone.test.mjs
 skills/
 SKILL.md
 /scripts/*-qa.cjs

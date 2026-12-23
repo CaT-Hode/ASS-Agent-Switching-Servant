@@ -11,13 +11,37 @@ const { applyBodyOverrides } = require("./protocol-compat.cjs");
 const { claudeModels, resolveClaudeModel } = require("./claude-models.cjs");
 const { withOutputLimit } = require('./output-tokens.cjs');
 const { classifyFailure, requestFailure, responseFailure } = require('./diagnostic-failure.cjs');
-const { upstreamRequestId } = require('./http-passthrough.cjs');
+const { upstreamRequestId, forwardErrorBody } = require('./http-passthrough.cjs');
 const { freehandModels } = require('./freehand.cjs');
 const { chatUpstreamRequest, chatCompletionEvents, chatCompletionJSON } = require('./agy-chat-adapter.cjs');
 function authorized(value, token) {
   const a = Buffer.from(value || ""),
     b = Buffer.from(token || "");
   return b.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const decisionPath = /^(?:\/harness\/([\w-]+))?\/v1\/systemone(?:\?[^#]*)?$/;
+function decisionRoute(url, body, providers) {
+  const providerId = decisionPath.exec(url)[1];
+  const split = typeof body?.model === "string" ? body.model.indexOf("::") : -1;
+  const name = split < 0 ? body?.model : body.model.slice(split + 2);
+  const namespace = split < 0 ? null : body.model.slice(0, split);
+  if (typeof name !== "string" || !name || split === 0)
+    throw Object.assign(Error("决策请求须指定 model"), { status: 400 });
+  const matches = providers.flatMap(p => {
+    if (!p.enabled || (providerId && p.id !== providerId) ||
+        (namespace && codexProviderId(p.id) !== namespace)) return [];
+    const m = p.models.find(m => m.enabled && m.wireApi === "systemone" && m.model === name);
+    return m ? [{ p, m }] : [];
+  });
+  if (matches.length > 1)
+    throw Object.assign(Error("多个供应商提供此决策模型，请使用供应商专属路由"), { status: 409 });
+  const match = matches[0];
+  if (!match) throw Object.assign(Error("找不到已启用的决策模型"), { status: 404 });
+  const { p, m } = match;
+  if (!p.apiKey) throw Object.assign(Error("该账户缺少 API Key"), { status: 401 });
+  if (body.stream === true) throw Object.assign(Error("SystemOne 返回完整 JSON"), { status: 400 });
+  body.model = m.model;
+  return { p, m, protocol: "systemone", url: protocolEndpoint(p, "systemone", "", m) };
 }
 function harnessRoute(url, body, state, freehand = false) {
   // Claude's base URL is process-wide. Namespaced model IDs allow /model to
@@ -48,6 +72,8 @@ function harnessRoute(url, body, state, freehand = false) {
   }
   if (!p || !m)
     throw Object.assign(new Error("该账户或模型未启用"), { status: 404 });
+  if (m.wireApi === "systemone")
+    throw Object.assign(Error("请使用 /v1/systemone 调用决策模型"), { status: 400 });
   if (!p.apiKey)
     throw Object.assign(new Error("该账户缺少 API Key"), { status: 401 });
   const protocol = match[2].startsWith("messages")
@@ -89,6 +115,7 @@ async function forwardHarness(router, req, res) {
   let route, timer, httpStatus = null, upstreamId, upstreamFailure;
   let failureLayer = 'local';
   const secrets = [router.clientToken, req.headers['x-api-key'], req.headers.authorization?.replace(/^Bearer /i, '')];
+  const decision = decisionPath.test(req.url);
   const operation = /\/count_tokens/.test(req.url) ? 'count_tokens' : /\/compact/.test(req.url) ? 'compaction' : undefined;
   const write = value => writeResponse(res, value);
   try {
@@ -98,7 +125,7 @@ async function forwardHarness(router, req, res) {
     const state = router.getState(client);
     // Accountless mode accepts the local token, plus the retained native grant
     // for Codex conversations that still belong to the built-in provider.
-    if (!router.authorizeLocal(client, state, credential))
+    if (!(decision && client === 'diagnostics') && !router.authorizeLocal(client, state, credential))
       throw Object.assign(
         new Error("客户端路由凭据已失效，请从 ASS 重新启动客户端"),
         { status: 401 },
@@ -124,7 +151,8 @@ async function forwardHarness(router, req, res) {
     if (req.method !== "POST")
       throw Object.assign(new Error("仅支持 POST"), { status: 405 });
     const body = await readJSON(req);
-    route = harnessRoute(req.url, body, state, client === 'freehand');
+    route = decision ? decisionRoute(req.url, body, router.getDecisionProviders?.() || state.providers)
+      : harnessRoute(req.url, body, state, client === 'freehand');
     const { p, m, protocol } = route;
     secrets.push(p.apiKey);
     const pending = router.requests.get(req);
@@ -159,7 +187,7 @@ async function forwardHarness(router, req, res) {
           : protocol === "openai-chat" && route.stream && body.stream_options?.include_usage === undefined
             ? { ...body, stream_options: { ...(body.stream_options || {}), include_usage: true } }
             : body;
-    const upstreamBody = operation === 'count_tokens' ? baseUpstreamBody : applyBodyOverrides(baseUpstreamBody, m);
+    const upstreamBody = decision || operation === 'count_tokens' ? baseUpstreamBody : applyBodyOverrides(baseUpstreamBody, m);
     failureLayer = 'network';
     const send = requestBody => router.fetch(
       route.url,
@@ -173,16 +201,22 @@ async function forwardHarness(router, req, res) {
       },
       p.network,
     );
-    const { response: upstreamResponse, sample: compatibilityError } = await router.protocolCompatibility.send(
+    const { response: upstreamResponse, sample: compatibilityError } = decision ? { response: await send(upstreamBody) } : await router.protocolCompatibility.send(
       upstreamBody, send, { provider: p, url: route.url, protocol, signal: controller.signal },
     );
-    const response = metrics.observe(upstreamResponse, controller.signal);
+    const response = decision && !upstreamResponse.ok ? upstreamResponse : metrics.observe(upstreamResponse, controller.signal);
     httpStatus = response.status;
     failureLayer = 'upstream';
     upstreamId = upstreamRequestId(response.headers, secrets);
     if (pending?.monitor) Object.assign(pending.monitor, { httpStatus, upstreamRequestId: upstreamId });
     if (!response.ok) {
-      upstreamFailure = await responseFailure(response, { signal: controller.signal, sample: compatibilityError });
+      let sample = compatibilityError;
+      if (decision) {
+        res.writeHead(response.status, { "content-type": response.headers.get("content-type") || "application/json" });
+        sample = await forwardErrorBody(response, write, secrets);
+        res.end();
+      }
+      upstreamFailure = await responseFailure(response, { signal: controller.signal, sample });
       throw Object.assign(
         new Error(
           "上游返回 HTTP " + response.status + "；请检查账户、模型和协议",
@@ -286,7 +320,7 @@ async function forwardHarness(router, req, res) {
           error: { type: "api_error", message },
         }),
       );
-    } else if (!res.destroyed) {
+    } else if (!res.destroyed && !res.writableEnded) {
       res.end(
         "event: error\ndata: " +
           JSON.stringify({
@@ -315,4 +349,4 @@ async function forwardHarness(router, req, res) {
     if (router.controllers.delete(controller)) router.active--;
   }
 }
-module.exports = { harnessRoute, authorized, forwardHarness };
+module.exports = { harnessRoute, authorized, forwardHarness, decisionPath };

@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { NativeFields, document, read, hash } = require("./native-fields.cjs");
 const { nativeLocations } = require("./credential-status.cjs");
 const { endpoint } = require("./models.cjs");
@@ -12,6 +12,7 @@ const dsh = require("./dsh-config.cjs");
 const { sameApi } = require("./native-api-identity.cjs");
 const { compactTokenLimit } = require('./context-budget.cjs');
 const { OUTPUT_DEFAULTS_VERSION, upgradeNativeOutput } = require('./output-tokens.cjs');
+const { clientBaseUrl } = require('./loopback.cjs');
 const DIRECT = ["opencode", "pi", "dsh", "kimi", "zcode"];
 const APIS = {
   "openai-responses": "openai-responses",
@@ -112,7 +113,7 @@ function openCodeCredential(dir, id, key) {
       (r.value.type !== 'key' || r.value.key !== key || Object.keys(r.value.metadata || {}).length || Object.keys(r.value.configuration || {}).length)))
     throw Error('OpenCode 接入供应商已有原生 credential，可能覆盖 ASS 密钥；请先在原生客户端整理该供应商账户');
 }
-function compose(harness, manager, selection, targetOverride) {
+function compose(harness, manager, selection, targetOverride, piRouteToken) {
   const target = targetOverride || locations(harness, manager),
     fields = [], renames = new Map();
   if (harness === "zcode") {
@@ -124,7 +125,7 @@ function compose(harness, manager, selection, targetOverride) {
   const providers = manager.effectiveProviders?.(harness) || manager.getState().providers;
   const settings = manager.state.injections?.[harness] || {};
   if (harness === 'dsh') for (const p of providers.filter(p => p.enabled && p.apiKey && !(settings.excludedProviders || []).includes(p.id)))
-    for (const m of p.models.filter(m => m.enabled && !(settings.excluded || []).includes(modelRef(p.id, m.model)))) dsh.reasoning(m);
+    for (const m of p.models.filter(m => m.enabled && m.wireApi !== "systemone" && !(settings.excluded || []).includes(modelRef(p.id, m.model)))) dsh.reasoning(m);
   const managedCatalog = manager.injection?.(harness, undefined, targetOverride ? { target } : {})?.models;
   const catalog = Array.isArray(managedCatalog)
     ? managedCatalog
@@ -132,7 +133,7 @@ function compose(harness, manager, selection, targetOverride) {
   const included = new Set(catalog.filter((m) => m.included).map((m) => m.ref));
   const selectedRef = selection?.model && selection?.account
     ? modelRef(selection.account.replace(/^api:/, ""), selection.model)
-    : undefined;
+    : harness === "pi" && included.has(settings.defaultModel) ? settings.defaultModel : undefined;
   let selected;
   for (const p of providers) {
     const grouped = Map.groupBy(
@@ -192,8 +193,10 @@ function compose(harness, manager, selection, targetOverride) {
           { credentialProvider: id },
         );
       } else if (harness === "pi") {
+        if (!piRouteToken) throw Error("Pi 本机路由凭据尚未初始化");
+        const localBase = clientBaseUrl("pi", manager.options?.port || 25819) + "/harness/" + p.id;
         field(target.config, "json", ["providers", id], {
-          baseUrl: base,
+          baseUrl: localBase + (wire === "anthropic" ? "" : "/v1"),
           api: APIS[wire],
           // pi requires a nonempty apiKey declaration for custom providers,
           // then prefers auth.json at request time. An unset variable fails
@@ -216,8 +219,8 @@ function compose(harness, manager, selection, targetOverride) {
           target.auth,
           "json",
           [id],
-          { type: "api_key", key: piLiteral(p.apiKey) },
-          { credentialProvider: id },
+          { type: "api_key", key: piRouteToken },
+          { credentialProvider: id, assPiRouterToken: true },
         );
       } else if (harness === "zcode") {
         const apiType = wire === "openai-chat" ? "openai-chat-completions" : APIS[wire];
@@ -313,6 +316,7 @@ function compose(harness, manager, selection, targetOverride) {
         "json",
         ["modelThinkingLevels", id + "/" + m.model],
         m.defaultEffort,
+        { replace: true },
       );
     }
     if (harness === "dsh") {
@@ -359,6 +363,8 @@ class NativeConfig {
     this.fields = new NativeFields(dataDir, crypto);
     this.manager = manager;
     this.errors = {};
+    this.cachedPiRouteToken = this.fields.entries.find(e => e.harness === 'pi' && e.assPiRouterToken === true &&
+      e.after?.exists && e.after.value?.type === 'api_key' && typeof e.after.value.key === 'string' && e.after.value.key)?.after.value.key || '';
     this.activated = new Set(this.fields.entries.map((e) => e.harness));
     this.migrateOutputDefaults();
   }
@@ -377,6 +383,23 @@ class NativeConfig {
   }
   isDirect(id) {
     return DIRECT.includes(id);
+  }
+  piRouteToken() {
+    this.cachedPiRouteToken ||= randomBytes(32).toString('hex');
+    return this.cachedPiRouteToken;
+  }
+  syncPiRouter() {
+    if (!this.fields.entries.some(e => e.harness === 'pi')) return null;
+    try {
+      const plan = this.desired('pi');
+      this.fields.apply('pi', plan.fields);
+      this.activated.add('pi');
+      delete this.errors.pi;
+      return plan;
+    } catch (error) {
+      this.errors.pi = error.message;
+      throw error;
+    }
   }
   list(ids) {
     return [
@@ -397,14 +420,16 @@ class NativeConfig {
   }
   desired(id, selection) {
     if (["kimi", "zcode"].includes(id) && selection) throw Error("请在原生客户端内选择模型；ASS 不修改默认模型");
-    const plan = compose(id, this.manager, selection);
+    const plan = compose(id, this.manager, selection, undefined,
+      id === 'pi' ? this.piRouteToken() : undefined);
     if (id === "dsh") plan.fields.push(...this.dshDesktopFields(plan.target, plan.fields));
     if (["kimi", "zcode"].includes(id) && this.fields.entries.some((e) => e.harness === id &&
         path.resolve(e.file).toLowerCase() !== path.resolve(plan.target.config).toLowerCase()))
       throw Error(`${id === "kimi" ? "Kimi" : "ZCode"} 目标目录已变化，请先断开接入，再切换目录或版本`);
     for (const dir of this.manager.state.nativeProfileTargets?.[id] || []) {
       this.validateProfile(id, dir);
-      const profile = compose(id, this.manager, undefined, profileLocations(id, dir, plan.target));
+      const profile = compose(id, this.manager, undefined, profileLocations(id, dir, plan.target),
+        id === 'pi' ? this.piRouteToken() : undefined);
       plan.fields.push(...profile.fields);
     }
     // Keep a structural marker owned across subsequent syncs.

@@ -119,7 +119,7 @@ function apiAccounts(harness, providers, includeUnavailable = false) {
     .filter((p) => p.apiKey && acceptsApiAccount(harness, p))
     .map((p) => {
       const models = p.models.filter(
-        (m) => m.enabled && (harness !== "claude" || m.wireApi === "anthropic"),
+        (m) => m.enabled && m.wireApi !== "systemone" && (harness !== "claude" || m.wireApi === "anthropic"),
       );
       const host = new URL(p.baseUrl).hostname;
       const deepseek = p.brand === "deepseek" || host === "api.deepseek.com";
@@ -862,7 +862,7 @@ class HarnessManager {
     if (!overrides) return providers;
     return providers.map(p => ({ ...p, models: p.models.map(m => {
       const protocol = overrides[modelRef(p.id, m.model)];
-      return protocol ? { ...m, wireApi: m.nativeMessages ? 'anthropic' : protocol, protocolOverride: protocol } : m;
+      return protocol && m.wireApi !== 'systemone' ? { ...m, wireApi: m.nativeMessages ? 'anthropic' : protocol, protocolOverride: protocol } : m;
     }) }));
   }
   setInjection(harness, changes) {
@@ -871,13 +871,13 @@ class HarnessManager {
       throw Error("无效的接入设置");
     if (Object.hasOwn(changes, 'predictionCompatibility') && (harness !== 'codex' || typeof changes.predictionCompatibility !== 'boolean'))
       throw Error('提示词预测兼容设置无效');
-    if (Object.hasOwn(changes, "defaultModel") && !['codex', 'claude', 'antigravity'].includes(harness))
+    if (Object.hasOwn(changes, "defaultModel") && !['codex', 'claude', 'antigravity', 'pi'].includes(harness))
       throw Error("接入范围请按供应商设置");
     if (Object.hasOwn(changes, "defaultModel") && changes.defaultModel !== null &&
         (typeof changes.defaultModel !== "string" || changes.defaultModel.length > 500))
       throw Error("默认模型引用无效");
     for (const key of ['defaultModel', 'autoModeModel', 'haikuModel', 'opusModel']) {
-      if (!Object.hasOwn(changes, key) || (key === 'defaultModel' && !['claude', 'antigravity'].includes(harness))) continue;
+      if (!Object.hasOwn(changes, key) || (key === 'defaultModel' && !['claude', 'antigravity', 'pi'].includes(harness))) continue;
       const claudeSlot = ['autoModeModel', 'haikuModel', 'opusModel'].includes(key);
       if ((claudeSlot && harness !== 'claude') || (changes[key] !== null && (!validToolRef(changes[key]) ||
           !this.getState().providers.some(p => p.models.some(m => modelRef(p.id, m.model) === changes[key])))))
@@ -904,7 +904,7 @@ class HarnessManager {
     if (Object.hasOwn(changes, 'modelProtocol')) {
       if (!modelProtocol || typeof modelProtocol !== 'object' || Array.isArray(modelProtocol) ||
           Object.keys(modelProtocol).some(k => !['ref', 'protocol'].includes(k)) ||
-          !validToolRef(modelProtocol.ref) || !['auto', ...PROTOCOLS].includes(modelProtocol.protocol) ||
+          !validToolRef(modelProtocol.ref) || !['auto', ...PROTOCOLS.filter(protocol => protocol !== 'systemone')].includes(modelProtocol.protocol) ||
           !this.getState().providers.some(p => p.models.some(m => modelRef(p.id, m.model) === modelProtocol.ref)))
         throw Error('模型协议设置无效，请重新选择模型');
       const protocols = { ...next.modelProtocols };
@@ -1384,7 +1384,7 @@ class HarnessManager {
       .filter((p) => p.enabled && p.apiKey && !excludedProviders.has(p.id))
       .map((p) => ({
         ...p,
-        models: p.models.filter((m) => m.enabled && !excluded.has(modelRef(p.id, m.model))),
+        models: p.models.filter((m) => m.enabled && m.wireApi !== "systemone" && !excluded.has(modelRef(p.id, m.model))),
       }))
       .filter((p) => p.models.length > 0);
     return { providers, localToken, defaultModel: settings.defaultModel || null };

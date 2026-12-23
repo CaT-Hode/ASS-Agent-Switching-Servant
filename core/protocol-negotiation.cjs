@@ -8,9 +8,11 @@ const { memoRead } = require("./read-scope.cjs");
 const ORDER = ["openai-responses", "anthropic", "openai-chat"];
 function identity(p, m) {
   return createHash("sha256").update(JSON.stringify([p.id, p.baseUrl, p.apiKey,
-    p.network, Object.entries(p.extraHeaders || {}).sort(), m.model])).digest("hex");
+    p.network, Object.entries(p.extraHeaders || {}).sort(), m.model,
+    ...(m.wireApi === "systemone" ? ["systemone", m.requestPath || p.protocolPaths?.systemone] : []),
+  ])).digest("hex");
 }
-// Only a completed native stream establishes support. An HTTP error on its
+// Only a valid native result establishes support. An HTTP error on its
 // own (particularly 400, quota, auth and 5xx) does not disprove a protocol.
 class ProtocolNegotiation {
   constructor({ dataDir, crypto, getProviders, fetcher, onChange = () => {}, now = Date.now }) {
@@ -52,7 +54,7 @@ class ProtocolNegotiation {
     if (!model || identity(live, model) !== identity(p, m)) return false;
     const record = this.get(p, m) || { fingerprint: identity(p, m), protocols: {} };
     for (const [protocol, result] of Object.entries(report.protocols || {})) {
-      if (!ORDER.includes(protocol)) continue;
+      if (m.wireApi === "systemone" ? protocol !== "systemone" : !ORDER.includes(protocol)) continue;
       const old = record.protocols[protocol];
       const status = result.status === "passed" ? "passed" : result.unsupported ? "unsupported" : "unknown";
       record.protocols[protocol] = { status: status === "unknown" && old?.status === "passed" ? "passed" : status,
@@ -66,6 +68,7 @@ class ProtocolNegotiation {
     this.save(); this.onChange(); return true;
   }
   select(p, m, harness) {
+    if (m.wireApi === "systemone") return m.wireApi;
     const r = this.get(p, m), order = harness === "claude" ? ["anthropic", "openai-responses", "openai-chat"] : ORDER;
     // CC speaks Messages natively. A transient probe failure must not replace
     // verified native support with a lossy protocol bridge.
@@ -100,7 +103,8 @@ class ProtocolNegotiation {
       // Connection checks need one working protocol. Full capability scans
       // still collect independent evidence for every protocol.
       const known = this.get(p, m), preferred = this.select(p, m, "codex");
-      const order = untilAvailable && known?.protocols[preferred]?.status === "passed"
+      const order = preferred === "systemone" ? [preferred]
+        : untilAvailable && known?.protocols[preferred]?.status === "passed"
         ? [preferred, ...ORDER.filter(protocol => protocol !== preferred)] : ORDER;
       for (const protocol of order) {
         probeSignal.throwIfAborted();

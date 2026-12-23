@@ -337,7 +337,10 @@ class WslSync {
             source.localToken = this.state.freehandToken;
             await this.startRouter();
           }
-          if (id === 'pi' && source) source = await this.piSource(source);
+          if (id === 'pi' && source) {
+            await this.startRouter();
+            source = await this.piSource(source);
+          }
           if (id !== 'pi' && source) base ||= await this.bridge();
           const desired = source ? projection(id, source, this.info, base) : [];
           const previous = this.state.records[id] || [];
@@ -355,7 +358,7 @@ class WslSync {
             }
           }
           this.status[id] = { status: source ? '已同步' : !enabled ? '已撤回' : sources[id] ? '没有供应商同步到 WSL' : '等待 Windows 接入',
-            lastSync: source ? new Date().toISOString() : this.status[id]?.lastSync, error: '', route: source ? (id === 'pi' ? '供应商直连' : base) : '' };
+            lastSync: source ? new Date().toISOString() : this.status[id]?.lastSync, error: '', route: source ? (id === 'pi' ? 'ASS Windows 转接' : base) : '' };
         } catch (error) { this.status[id] = { ...this.status[id], error: error.message }; if (this.state.pending) break; }
       }
       this.lastFingerprint = hash(JSON.stringify(sources));

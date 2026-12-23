@@ -1,4 +1,5 @@
 const desktop = require('./runtime.cjs');
+const { adaptiveFetch } = require('./network.cjs');
 const {
   app,
   BrowserWindow,
@@ -39,6 +40,7 @@ const {
   DIAGNOSTIC_TIMEOUT_MS,
 } = require("../core/model-inspection.cjs");
 const { ModelDirectory } = require("../core/model-directory.cjs");
+const { decisionProbe } = require("../core/decision.mjs");
 const {
   DiagnosticHistory,
   diagnosticFingerprint,
@@ -222,11 +224,13 @@ async function upstream(url, init, network = "system") {
     });
     return scopedDns.fetch(url, init);
   }
-  return (network === "direct" ? directSession : systemSession).fetch(url, {
+  const options = {
     ...init,
     credentials: "omit",
     redirect: "error",
-  });
+  };
+  if (network === "system") return adaptiveFetch(systemSession, directSession, url, options);
+  return (network === "direct" ? directSession : systemSession).fetch(url, options);
 }
 function readAuth() {
   const auth = JSON.parse(
@@ -418,7 +422,7 @@ async function fillVerifiedSupplier(provider) {
   if (!current || current.apiKey !== provider.apiKey || current.baseUrl !== provider.baseUrl || current.models.length) return;
   const models = report.models.flatMap((m) => {
     try { return [normalizeModel({ ...discoveredModelInput(m),
-      ...(require("../core/client-policy.cjs").officialApiService(current) === "deepseek" ? { wireApi: "openai-chat" } : {}),
+      ...(m.wireApi !== "systemone" && require("../core/client-policy.cjs").officialApiService(current) === "deepseek" ? { wireApi: "openai-chat" } : {}),
     }, current, store.officialModels)]; }
     catch { return []; }
   });
@@ -751,7 +755,8 @@ async function diagnose(providerId, modelName, signal) {
   diagnosticControllers.set(key, controller);
   let result, failure, protocolMs;
   const model = official ? name : codexModelId(providerId, name);
-  const body = {
+  const decision = selected.wireApi === "systemone";
+  const body = decision ? decisionProbe(model) : {
     model,
     instructions: "Reply concisely.",
     input: [
@@ -773,7 +778,7 @@ async function diagnose(providerId, modelName, signal) {
     push();
     result = await abortable((async () => {
       requestSignal.throwIfAborted();
-      if (!official && !native) {
+      if (!official && !native && !decision) {
         await protocols.ensure(p, selected, { force: true, untilAvailable: true, signal: requestSignal });
         protocolMs = Date.now() - start;
         requestSignal.throwIfAborted();
@@ -788,8 +793,9 @@ async function diagnose(providerId, modelName, signal) {
       const headers = official
         ? readAuth()
         : { authorization: "Bearer ass-local-diagnostic" };
+      const protocol = decision ? "systemone" : "openai-responses";
       const r = await directSession.fetch(
-        `http://127.0.0.1:${router.port}/diagnostics/v1/responses`,
+        `http://127.0.0.1:${router.port}/diagnostics/v1/${decision ? "systemone" : "responses"}`,
         {
           method: "POST",
           headers: {
@@ -803,14 +809,14 @@ async function diagnose(providerId, modelName, signal) {
           signal: requestSignal,
         },
       );
-      await inspectConnectionResponse(r, 'openai-responses', metrics, { relay: true, signal: requestSignal });
+      const checked = await inspectConnectionResponse(r, protocol, metrics, { relay: true, signal: requestSignal });
       return {
         providerId,
         ok: true,
         ms: Date.now() - start,
         time: new Date().toISOString(),
         model: name,
-        message: "连接成功 · 完整流式响应",
+        message: checked.message,
       };
     })(), requestSignal);
   } catch (error) {
@@ -836,7 +842,7 @@ async function diagnose(providerId, modelName, signal) {
   if (protocolMs !== undefined) result.protocolMs = protocolMs;
   result.ms = Date.now() - start;
   if (failure && !result.cancelled) Object.assign(result, failure);
-  if (protocolMs !== undefined && !result.cancelled)
+  if ((decision || protocolMs !== undefined) && !result.cancelled)
     protocols.record(p, selected, { time: result.time, protocols: {
       [result.protocol]: { status: result.ok ? "passed" : "unknown", httpStatus: result.httpStatus, ms: result.ms },
     } });
@@ -1240,9 +1246,11 @@ else {
         return caps;
       };
       router = new Router({
+        getDecisionProviders: () => store.state.providers,
         getState: (id) =>
           id === "antigravity"
             ? { ...harnesses.agyRoutingState(router.clientToken), capabilities: agyCapabilities() }
+            : id === 'pi' ? { ...proxyConfig.routingState(id), piLocalToken: nativeConfig.piRouteToken() }
             : id === 'freehand' ? wslSync.freehandRoutingState(harnesses.effectiveProviders('freehand'))
               : proxyConfig.routingState(id),
         fetchUpstream: upstream,
@@ -1410,6 +1418,10 @@ else {
         ) {
           await router.start(servicePort);
         }
+        if (connections.enabled.pi) {
+          try { nativeConfig.syncPiRouter(); }
+          catch (error) { runtimeHealth.record('pi-router-sync', error); }
+        }
         syncAgyHookRuntime();
         syncAgyMcpRuntime();
       } catch (error) {
@@ -1467,6 +1479,7 @@ else {
         syncWindowTheme();
         return result;
       });
+      if (!testMode) usageHistory.start();
       register("usage-refresh", (automatic) =>
         usageHistory.refresh({ automatic: automatic === true }),
       );
@@ -2082,7 +2095,7 @@ else {
         const result = await dialog.showMessageBox(window, {
           type: "question",
           message: "实测 " + m.model + " 的上游能力？",
-          detail:
+          detail: m.wireApi === "systemone" ? "发送一次结构化决策请求，验证判断概率，可能计费。" :
             "最多 " +
             (5 + m.efforts.length) +
             " 条小请求，每条最多请求 512 输出 tokens，可能计费。检测协议、工具调用及已配置的思维档位；不执行工具，不盲测上下文上限，不修改模型配置。",

@@ -28,8 +28,10 @@ function messagesTransport(provider, model) {
     return { protocol: "anthropic", url: url.origin + "/anthropic/v1/messages", adapted: false };
   return { protocol: model.wireApi, url: endpoint(provider.baseUrl, model.wireApi), adapted: model.wireApi !== "anthropic" };
 }
-function protocolEndpoint(provider, protocol, suffix = "") {
-  const custom = customProtocolUrl(provider, protocol, suffix);
+function protocolEndpoint(provider, protocol, suffix = "", model) {
+  const configured = protocol === "systemone" && model?.requestPath
+    ? { ...provider, protocolPaths: { systemone: model.requestPath } } : provider;
+  const custom = customProtocolUrl(configured, protocol, suffix);
   if (custom) return custom;
   return protocol === "anthropic" ? messagesTransport(provider, { wireApi: "anthropic" }).url + suffix
     : endpoint(provider.baseUrl, protocol, suffix);

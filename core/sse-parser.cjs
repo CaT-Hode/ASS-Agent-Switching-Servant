@@ -8,7 +8,10 @@ class SseParser {
   }
   feed(bytes, done = false, terminal) {
     if (this.ended) return [];
-    const text = done ? this.decoder.decode() : this.decoder.decode(bytes, { stream: true });
+    // Some gateways omit the blank line after a complete terminal JSON event.
+    // Flush only a verified terminal frame at EOF, never a partial tool delta.
+    const pending = done && (this.line || this.lines.length);
+    const text = done ? this.decoder.decode() + (pending ? '\n\n\n' : '') : this.decoder.decode(bytes, { stream: true });
     const frames = [], endings = /\r\n?|\n/g;
     let start = this.cr && text[0] === '\n' ? 1 : 0;
     endings.lastIndex = start;
@@ -34,6 +37,7 @@ class SseParser {
       if (!event || typeof event !== 'object' || Array.isArray(event)) throw Error('上游 SSE 事件格式无效');
       assertTaskOutcome(event, streamOutcome);
       if (type === 'error' || type === 'response.failed') throw Error('上游流返回失败事件，请检查供应商状态或模型参数');
+      if (pending && !terminal?.(event)) throw Error('上游 SSE 事件未完整结束');
       frames.push({ event, raw: lines.join('\n') + '\n\n' });
       if (terminal?.(event)) { this.ended = true; break; }
     }

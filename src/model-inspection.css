@@ -237,6 +237,17 @@
   color: light-dark(#727272, #b4b4b4);
   white-space: nowrap;
 }
+.catalog-filter.ass-glass-checkbox > div {
+  align-items: center;
+  gap: 7px;
+}
+.catalog-filter.ass-glass-checkbox label {
+  min-height: 18px;
+}
+.catalog-filter.ass-glass-checkbox label span {
+  color: inherit;
+  font: inherit;
+}
 .catalog-filter input {
   accent-color: var(--accent);
   width: 14px;

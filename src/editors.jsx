@@ -9,6 +9,7 @@ import { glassIsFast } from "./vendor/liquid-glass/glass-effects";
 import { GlassSegments } from "./glass-segments.jsx";
 import { GlassFormSelect } from "./glass-form-select.jsx";
 import { GlassTextField } from "./glass-text-field.jsx";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
 import { AssButton as DialogButton } from "./ass-button.jsx";
 import { glassSurfaceSpring } from "./surface-motion.jsx";
 import "./liquid-glass.css";
@@ -17,6 +18,7 @@ export const protocols = {
   "openai-responses": "Responses",
   "openai-chat": "Chat Completions",
   anthropic: "Anthropic Messages",
+  systemone: "Decision",
 };
 export function Field({ label, hint, children }) {
   const id = useId();
@@ -356,14 +358,8 @@ export function ProviderEditor({
                 />
               </Field>
             </div>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={draft.enabled}
-                onChange={(e) => set("enabled", e.target.checked)}
-              />
-              启用此供应商
-            </label>
+            <GlassCheckbox className="check-field" label="启用此供应商"
+              checked={draft.enabled} onChange={checked => set("enabled", checked)} />
           </>
         ) : tab === "protocol" ? (
           <>
@@ -411,6 +407,13 @@ export function ProviderEditor({
                 placeholder="/anthropic/v1/messages"
                 value={draft.protocolPaths?.anthropic || ""}
                 onChange={(e) => setProtoPath("anthropic", e.target.value)}
+              />
+            </Field>
+            <Field label="自定义 Decision 端点路径（可选）" hint="模型配置中的地址优先。留空使用基础地址下的 /v1/systemone。">
+              <GlassTextField
+                placeholder="/v1/systemone"
+                value={draft.protocolPaths?.systemone || ""}
+                onChange={(e) => setProtoPath("systemone", e.target.value)}
               />
             </Field>
           </>

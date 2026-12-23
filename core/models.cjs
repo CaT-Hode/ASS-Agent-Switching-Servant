@@ -6,7 +6,7 @@ const { CONFIG_LIMITS, checkSize, validateProviders } = require('./config-limits
 const { tail, inferProtocol, contextDefault, maxOutputDefault } = require("./presets.cjs");
 const { normalizeBalance } = require("./balance.cjs");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
-const PROTOCOLS = ["openai-responses", "openai-chat", "anthropic"];
+const PROTOCOLS = ["openai-responses", "openai-chat", "anthropic", "systemone"];
 const THINKING_MODES = ["auto", "adaptive", "budget", "effort-only", "off"];
 const THINKING_RECTIFIERS = ["auto", "strip", "off"];
 const PROMPT_CACHE_MODES = ["auto", "off"];
@@ -144,9 +144,20 @@ function normalizeModel(raw, provider, officialModels = []) {
     /[\x00-\x1f\x7f]/.test(raw.model)
   )
     throw new Error("模型名称无效");
-  const wireApi = raw.wireApi || inferProtocol(provider, raw.model);
-  const base = defaults(provider, raw.model, officialModels, wireApi);
+  const wireApi = raw.wireApi === "decision" ? "systemone" : raw.wireApi || inferProtocol(provider, raw.model);
   if (!PROTOCOLS.includes(wireApi)) throw new Error(`不支持的协议：${wireApi}`);
+  if (wireApi === "systemone") {
+    const requestPath = normalizeProtocolPaths({ systemone: raw.requestPath })?.systemone;
+    return {
+      model: raw.model.trim(),
+      displayName: typeof raw.displayName === "string" && raw.displayName.trim()
+        ? raw.displayName.trim().slice(0, 250) : raw.model.trim(),
+      wireApi,
+      enabled: raw.enabled !== false,
+      ...(requestPath ? { requestPath } : {}),
+    };
+  }
+  const base = defaults(provider, raw.model, officialModels, wireApi);
   const efforts = [
     ...new Set((raw.efforts || base.efforts).map(displayEffort)),
   ].sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
@@ -310,7 +321,8 @@ function endpoint(base, protocol, suffix = "") {
       ? "messages"
       : protocol === "openai-chat"
         ? "chat/completions"
-        : "responses";
+        : protocol === "systemone" ? "systemone" : "responses";
+  if (protocol === "systemone" && root.endsWith("/systemone")) return u.toString();
   u.pathname = `${/\/v\d+(?:beta\d*)?(?:\/openai)?$/.test(root) ? root : root + "/v1"}/${tail}${suffix}`;
   return u.toString();
 }
@@ -333,6 +345,26 @@ function compatibleCatalogModel(model) {
   if (typeof entry.supports_parallel_tool_calls !== 'boolean')
     throw Error(`模型 ${entry.slug} 的 supports_parallel_tool_calls 必须为布尔值`);
   return entry;
+}
+// Match only the provider-qualified model's leaf. The route keeps its full ID.
+function injectedMetadata(entry, provider, model, nativeModels) {
+  const slug = tail(model.model);
+  const template = model.wireApi === 'openai-responses' && slug.startsWith('gpt-')
+    ? nativeModels.find(candidate => candidate.slug.toLowerCase() === slug) : null;
+  if (!template) return codexApiMetadata(entry, provider, model);
+  const native = compatibleCatalogModel(template);
+  const restored = codexApiMetadata({
+    ...entry,
+    base_instructions: native.base_instructions,
+    model_messages: native.model_messages ?? null,
+    experimental_supported_tools: native.experimental_supported_tools ?? [],
+    tool_mode: native.tool_mode ?? null,
+    shell_type: native.shell_type,
+    apply_patch_tool_type: native.apply_patch_tool_type,
+    supports_parallel_tool_calls: native.supports_parallel_tool_calls,
+  }, provider, model);
+  restored.supports_search_tool = native.supports_search_tool === true;
+  return restored;
 }
 function makeCatalog(officialModels, providers, overrides = {}) {
   const baseline = {
@@ -386,7 +418,7 @@ function makeCatalog(officialModels, providers, overrides = {}) {
     ...(nativeModels.find((x) => x.slug === "gpt-6-astra") || nativeModels[0] || templates[0]) };
   const models = nativeModels.map(entry => codexImageMetadata(entry, overrides[entry.slug]?.supportsImages));
   for (const p of providers.filter((p) => p.enabled))
-    for (const m of p.models.filter((m) => m.enabled)) {
+    for (const m of p.models.filter((m) => m.enabled && m.wireApi !== "systemone")) {
       const nativeGPT =
         tail(m.model).startsWith("gpt") && m.wireApi === "openai-responses";
       const entry = {
@@ -414,7 +446,7 @@ function makeCatalog(officialModels, providers, overrides = {}) {
         entry.support_verbosity = false;
         entry.supports_image_detail_original = false;
       }
-      models.push(codexApiMetadata(apply(entry, m), p, m));
+      models.push(injectedMetadata(apply(entry, m), p, m, nativeModels));
     }
   return { models };
 }
@@ -438,6 +470,7 @@ module.exports = {
   parseImport,
   endpoint,
   makeCatalog,
+  injectedMetadata,
   catalogInstructions,
   compatibleCatalogModel,
   codexProviderId,

@@ -1,5 +1,6 @@
 // Provider/model compatibility defaults.
 // Explicit imported model settings always take precedence. See SOURCES.md.
+const { isDecisionModel } = require("./decision.mjs");
 const PROVIDER_PRESETS = [
   [
     "deepseek",
@@ -95,6 +96,8 @@ function tail(model) {
 }
 function inferProtocol(provider, model) {
   const m = tail(model);
+  if (isDecisionModel(provider, model))
+    return "systemone";
   let host = "";
   try {
     host = new URL(provider.baseUrl).hostname;

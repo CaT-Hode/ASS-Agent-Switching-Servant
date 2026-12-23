@@ -40,6 +40,8 @@ const CLIENTS = {
     route: "pi",
     inject: true,
     legacyProxy: true,
+    defaultModel: true,
+    routeRequestsThroughAss: true,
     wsl: true,
     usage: "jsonl",
     processTracked: true,

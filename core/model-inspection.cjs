@@ -3,6 +3,7 @@ const { endpoint, EFFORTS } = require("./models.cjs");
 const { convertRequest, sseMessages, anthropicLimited } = require("./adapters.cjs");
 const { protocolEndpoint, providerSessionHeaders } = require("./provider-transport.cjs");
 const { abortable } = require("./abortable.cjs");
+const { isDecisionModel, decisionProbe, validDecisionProbe } = require("./decision.mjs");
 // Full capability scans allow slow generations; connection checks have one
 // short budget covering protocol selection and the final request together.
 const PROBE_TIMEOUT_MS = 90000;
@@ -88,7 +89,8 @@ async function limitedText(response, limit = 2 * 1024 * 1024, signal) {
 }
 async function discoverModels(provider, fetchUpstream, signal) {
   if (!provider.apiKey) throw Error("请先填写供应商 API Key");
-  const url = endpoint(provider.baseUrl, "openai-responses").replace(
+  const catalogRoot = provider.baseUrl.replace(/\/systemone\/?$/, "");
+  const url = endpoint(catalogRoot, "openai-responses").replace(
     /\/responses$/,
     "/models",
   );
@@ -144,6 +146,7 @@ async function discoverModels(provider, fetchUpstream, signal) {
       {
         model: id,
         displayName: typeof raw.name === "string" ? raw.name.slice(0, 120) : id,
+        ...(isDecisionModel(provider, id, raw) ? { wireApi: "systemone" } : {}),
         declared: declaredCapabilities(raw),
       },
     ];
@@ -156,12 +159,13 @@ async function discoverModels(provider, fetchUpstream, signal) {
   };
 }
 function discoveredModelInput(entry) {
-  const { model, displayName, declared } = entry;
+  const { model, displayName, declared, wireApi } = entry;
   const efforts = declared.efforts.filter(e => e !== "ultra" || /(?:^|\/)gpt[^/]*$/i.test(model));
   return {
     model,
     displayName,
     declared,
+    ...(wireApi === "systemone" ? { wireApi } : {}),
     ...(declared.contextWindow >= 4096 && declared.contextWindow <= 10000000
       ? { contextWindow: declared.contextWindow, contextSource: "供应商 /models 声明（未实测）" }
       : {}),
@@ -318,19 +322,20 @@ async function nativeProbe(
   try {
     return await abortable((async () => {
     requestSignal.throwIfAborted();
-    const request =
-      protocol === "openai-responses"
+    const decision = protocol === "systemone";
+    const request = decision ? decisionProbe(model.model)
+      : protocol === "openai-responses"
         ? body
         : convertRequest(body, model, protocol);
     const response = await fetchUpstream(
-      protocolEndpoint(provider, protocol),
+      protocolEndpoint(provider, protocol, "", model),
       {
         method: "POST",
         headers: {
           ...headersFor(provider, protocol),
           ...providerSessionHeaders(provider, { session_id: "ass-protocol-" + nonce }),
           "content-type": "application/json",
-          accept: "text/event-stream",
+          accept: decision ? "application/json" : "text/event-stream",
         },
         body: JSON.stringify(request),
         redirect: "error",
@@ -354,6 +359,11 @@ async function nativeProbe(
         message: "HTTP " + response.status,
         ms: Date.now() - started,
       };
+    }
+    if (decision) {
+      const value = JSON.parse(await limitedText(response, 128 * 1024, requestSignal));
+      const completed = validDecisionProbe(value);
+      return { completed, status: completed ? "passed" : "unknown", httpStatus: response.status, ms: Date.now() - started };
     }
     const observed = await inspectStream(response.body, protocol, nonce, undefined, requestSignal);
     return {
@@ -401,6 +411,10 @@ async function probeCapabilities(
     });
   };
   try {
+    if (model.wireApi === "systemone") {
+      report.protocols.systemone = await run("systemone", {}, "验证 Decision");
+      return report;
+    }
     let working;
     for (const protocol of [
       "openai-responses", "anthropic", "openai-chat",

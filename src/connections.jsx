@@ -3,6 +3,7 @@ import { Power, Wrench } from "./icons.jsx";
 import { DialogButton, Modal } from "./editors.jsx";
 import { ClientLocationRecovery } from "./client-location.jsx";
 import { ClientProcessChoice } from "./client-process-choice.jsx";
+import { GlassSwitch } from "./glass-switch.jsx";
 import "./connections.css";
 const api = window.ass;
 export function ConnectionPill({ client, state, onManage, busy }) {
@@ -21,12 +22,10 @@ export function ConnectionPill({ client, state, onManage, busy }) {
         aria-label={client.name + (connection.syncError ? " 恢复已应用配置" : " 应用待同步更改")}
         onClick={() => onManage({ scope: client.id, enabled: true, sync: true, name: client.name,
           ...(connection.syncError ? { repairOnly: true, issue: connection.syncError } : {}) })}>{label}</button> : <span>{label}</span>}
-      <button className="connection-toggle" type="button" role="switch" aria-checked={enabled}
-        aria-label={client.name + " ASS 接入"} disabled={disabled}
+      <GlassSwitch className="connection-toggle" label={client.name + " ASS 接入"}
+        checked={enabled} disabled={disabled}
         title={(enabled ? "断开 " : "开启 ") + client.name + " 接入"}
-        onClick={() => onManage({ scope: client.id, enabled: !enabled, issue: connection.syncError, name: client.name })}>
-        <span className="connection-pill-track" aria-hidden="true"><i /></span>
-      </button>
+        onChange={() => onManage({ scope: client.id, enabled: !enabled, issue: connection.syncError, name: client.name })} />
     </div>
   );
 }

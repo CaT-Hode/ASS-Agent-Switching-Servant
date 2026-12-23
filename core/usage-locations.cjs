@@ -67,7 +67,8 @@ async function projectRoots(projects, home, previous = {}) {
   // Directory reads overlap on the filesystem worker pool; no project walk runs
   // on the Electron UI thread. Batches also keep large repositories bounded.
   let offset = 0;
-  for (; offset < queue.length && offset < 30000;) {
+  const deadline = Date.now() + 800;
+  for (; offset < queue.length && offset < 30000 && Date.now() < deadline;) {
     const batch = queue.slice(offset, Math.min(offset + 32, 30000));
     offset += batch.length;
     const lists = await Promise.all(batch.map(async dir => {
@@ -97,6 +98,7 @@ async function projectRoots(projects, home, previous = {}) {
 
 async function discover(options, previous = {}, run = execute) {
   const roots = [...(previous.roots || [])];
+  const liveRoots = new Set();
   const projects = [...(previous.projects || []), ...(options.projects || [])];
   const homes = new Set([pathKey(options.home)]);
   const running = new Set(), unavailable = new Set(); let partial = false;
@@ -111,6 +113,7 @@ async function discover(options, previous = {}, run = execute) {
         // Only running distributions are inspected. A refresh never boots WSL.
         for (const distro of running) try {
           const found = JSON.parse(await run('wsl.exe', ['-d', distro, '--exec', 'python3', '-c', helper]));
+          for (const root of found.roots) liveRoots.add(pathKey(root.dir));
           roots.push(...found.roots); projects.push(...found.projects);
           for (const home of found.homes || []) homes.add(pathKey(home));
           partial ||= found.partial;
@@ -124,7 +127,7 @@ async function discover(options, previous = {}, run = execute) {
     const activeProjects = projects.filter(p => typeof p === 'string' && !homes.has(pathKey(p)) &&
       available(p));
     const prior = new Set((previous.projects || []).map(pathKey)), now = options.now || Date.now();
-    if (projectScan || !options.automatic || now - scannedAt >= 10 * 60000 || activeProjects.some(p => !prior.has(pathKey(p)))) {
+    if (projectScan || now - scannedAt >= 10 * 60000 || activeProjects.some(p => !prior.has(pathKey(p)))) {
       const deferred = (projectScan?.pending || []).filter(dir => !available(dir));
       const resume = projectScan && { ...projectScan, pending: projectScan.pending.filter(available) };
       const found = await projectRoots(activeProjects, options.home, resume || {});
@@ -143,6 +146,23 @@ async function discover(options, previous = {}, run = execute) {
     if (!distro || !options.discover || running.has(distro) && !unavailable.has(distro)) return true;
     unavailable.add(distro); return false;
   });
+  // Poll live profiles each time. Rotate through archived project profiles
+  // instead of traversing thousands of old Windows and WSL directories per tick.
+  const batch = 128;
+  if (options.incremental && active.length > batch) {
+    const live = [], archived = [];
+    for (const root of active) {
+      if (liveRoots.has(pathKey(root.dir)) || root.client !== 'claude') live.push(root);
+      else archived.push(root);
+    }
+    if (archived.length > batch) {
+      const start = (previous.cursor || 0) % archived.length;
+      saved.cursor = (start + batch) % archived.length;
+      const page = archived.slice(start, start + batch);
+      if (page.length < batch) page.push(...archived.slice(0, batch - page.length));
+      return { saved, roots: live.concat(page), unavailable, partial, paged: true };
+    }
+  }
   return { saved, roots: active, unavailable, partial };
 }
 module.exports = { discover, projectPaths, projectRoots, distroOf };

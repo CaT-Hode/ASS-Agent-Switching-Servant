@@ -13,6 +13,7 @@ import { AssButton } from './ass-button.jsx';
 import { GlassButton } from './vendor/liquid-glass/glass-button';
 import { GlassSelect } from './vendor/liquid-glass/glass-select';
 import { GlassSegments } from './glass-segments.jsx';
+import { GlassSwitch } from './glass-switch.jsx';
 import './liquid-glass.css';
 const api = window.ass, labels = { codex: 'Codex', claude: 'Claude Code', dsh: 'DSH', opencode: 'OpenCode', pi: 'pi' };
 const originLabels = { ...labels, claude: 'CC' };
@@ -213,8 +214,8 @@ export function ProjectConversations({ state, initialHarness, initialSelection, 
               icon={<RefreshCw aria-hidden="true" className={busy === 'project-conversations-sync' ? 'spin' : ''} />}
               onClick={() => action('project-conversations-sync', project.id)} />
             <div className="project-toggle-control">{confirm === 'disable' && <div className="conversation-resume-confirm" role="dialog" aria-label="关闭项目同步确认"><p>完成内容归回初始客户端，移除同步副本。请先结束续聊。</p><div className="actions"><button className="button" onClick={() => setConfirm('')}>取消</button><button className="button primary" onClick={() => action('project-conversations-configure', project.id, { enabled: false, targets })}>确定</button></div></div>}
-              <button className="project-sync-switch" role="switch" aria-label="项目同步" aria-checked={project.enabled} disabled={!!busy}
-                onClick={() => project.enabled ? setConfirm('disable') : action('project-conversations-configure', project.id, { enabled: true, targets })}><span className="project-switch-track"><i /></span>项目同步</button></div></div>}
+              <div className="project-sync-switch"><GlassSwitch label="项目同步" visibleLabel checked={project.enabled} disabled={!!busy}
+                onChange={() => project.enabled ? setConfirm('disable') : action('project-conversations-configure', project.id, { enabled: true, targets })} /></div></div></div>}
         </header>
         {project.enabled && <div className="project-record-tabs">
           <GlassSegments label="项目记录来源" className="conversation-harness-lens" value={nativeView ? 'native' : 'shared'}

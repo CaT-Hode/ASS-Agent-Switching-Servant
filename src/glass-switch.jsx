@@ -3,7 +3,7 @@ import { Switch } from './vendor/liquid-glass/controls/Switch';
 import './liquid-glass.css';
 import './glass-switch.css';
 
-export function GlassSwitch({ label, checked, onChange, disabled, describedBy, title, size = 'md', className = '' }) {
+export function GlassSwitch({ label, checked, onChange, disabled, describedBy, title, size = 'md', className = '', visibleLabel = false }) {
   const host = useRef(null);
   useLayoutEffect(() => {
     const control = host.current?.querySelector('[role="switch"]');
@@ -14,6 +14,6 @@ export function GlassSwitch({ label, checked, onChange, disabled, describedBy, t
     }
   }, [label, describedBy]);
   return <span ref={host} className={`ass-glass-switch ${className}`} title={title}>
-    <Switch label="" {...{ checked, onChange, disabled, size }} color="#397257" />
+    <Switch label={visibleLabel ? label : ''} {...{ checked, onChange, disabled, size }} color="#397257" />
   </span>;
 }

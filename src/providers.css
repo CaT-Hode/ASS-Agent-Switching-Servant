@@ -371,6 +371,21 @@
   grid-template-columns: 1.7fr 1.5fr 1.45fr 1fr 1fr;
   gap: 12px;
 }
+.model-glass-editor .model-switches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.decision-route {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.inline-model-fields > .model-endpoint {
+  grid-column: span 2;
+}
 .inline-model-fields > :is(label, .inline-model-field) {
   display: flex;
   flex-direction: column;
@@ -408,6 +423,16 @@
 .inline-model-meta .check-field {
   font-size: 11px;
   margin: 0;
+}
+.inline-model-meta .model-enabled-check {
+  gap: 6px;
+}
+.inline-model-meta .model-enabled-check > div {
+  align-items: center;
+  gap: 6px;
+}
+.inline-model-meta .model-enabled-check label {
+  min-height: 18px;
 }
 .model-protocol-badges { display: inline-flex; flex-wrap: wrap; gap: 5px; }
 .model-protocol-badges > span { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: var(--surface); white-space: nowrap; font-size: 10px; }
@@ -487,6 +512,9 @@
   }
   .inline-model-fields > label:nth-child(n + 3) {
     grid-column: span 2;
+  }
+  .inline-model-fields > label.model-endpoint {
+    grid-column: span 5;
   }
   .inventory-toolbar > span {
     display: none;
@@ -666,7 +694,8 @@
   .inline-model-fields > label:nth-child(n) {
     grid-column: auto;
   }
-  .inline-model-fields > label:first-child {
+  .inline-model-fields > label:first-child,
+  .inline-model-fields > label.model-endpoint {
     grid-column: 1 / -1;
   }
   .inline-model > footer {

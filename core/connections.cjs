@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const { atomic, prepareConfig } = require("./config.cjs");
 const { IDS: LEGACY_IDS, hash, hashFile } = require("./injection-files.cjs");
 const { previewInjection } = require('./injection-preview.cjs');
-const { CLIENT_NAMES: NAMES } = require('./client-registry.cjs');
+const { CLIENTS, CLIENT_NAMES: NAMES } = require('./client-registry.cjs');
 // New native clients do not belong to the legacy proxy-file allowlist.
 const IDS = [...LEGACY_IDS, "kimi", "zcode"];
 class Connections {
@@ -76,6 +76,7 @@ class Connections {
   }
   needsRouter(id) {
     return (
+      CLIENTS[id]?.routeRequestsThroughAss === true ||
       !this.nativeConfig?.isDirect(id) ||
       this.injections.entries.some((e) => e.harness === id) ||
       this.processes
@@ -423,7 +424,9 @@ class Connections {
             ? "已开启接入。Codex App 请在任务结束后手动重启。"
             : plan.ids.includes("dsh") && this.nativeConfig?.isDirect("dsh")
               ? "已同步 DSH 原生配置；后端会热加载，已打开页面需刷新后才能看到新模型。"
-          : plan.ids.some((id) => this.nativeConfig?.isDirect(id))
+            : plan.ids.includes("pi")
+              ? "已同步 Pi 原生模型配置；请求通过 ASS 网关监控和转发，请保持 ASS 运行。"
+            : plan.ids.some((id) => this.nativeConfig?.isDirect(id))
               ? "已同步原生配置；客户端直连供应商，不依赖 ASS 路由。"
             : plan.ids.includes("claude") && this.proxyConfig?.clients.claude?.accountless
               ? "终端与 Claude 桌面版无账号启动已配置。桌面版重新打开后选择 Continue with Gateway；请保持 ASS 运行。"

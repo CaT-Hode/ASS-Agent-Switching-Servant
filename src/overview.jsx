@@ -434,7 +434,7 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
     selectOptions(savedOptions);
   }, [savedOptions]);
   const usage = state.usage || emptyUsage;
-  const clients = useMemo(() => detectedClients(state), [state.harnesses.clients, usage.sources]);
+  const clients = useMemo(() => detectedClients(state), [state.harnesses.clients, state.wslSync?.clients, usage.sources]);
   const readyAccounts = clients.map(client => client.accounts.filter(account => account.ready).length);
   const visibleIds = useMemo(() => new Set(clients.map((c) => c.id)), [clients]);
   const requestedClient = visibleIds.has(requested.client) ? requested.client : "all";
@@ -491,7 +491,6 @@ export function Overview({ state, act, setView, setClientTarget, onOpenUsageConv
     const read = () => {
       if (!document.hidden) {
         setToday(new Date());
-        api.call("usage-refresh", true).catch(() => {});
       }
     };
     read();

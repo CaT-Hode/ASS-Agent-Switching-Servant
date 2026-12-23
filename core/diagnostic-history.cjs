@@ -44,6 +44,7 @@ function diagnosticFingerprint(context) {
         model.efforts,
         provider.id === "official" ? "low" : model.defaultEffort || "medium",
         ...(provider.nativeRequest ? [provider.nativeRequest] : []),
+        ...(model.wireApi === "systemone" ? [model.requestPath, provider.protocolPaths?.systemone] : []),
       ]),
     )
     .digest("hex");
@@ -76,7 +77,7 @@ function normalizeResult(result) {
   )
     return null;
   const nativeProtocol =
-    ["openai-chat", "openai-responses", "anthropic"].includes(result.protocol) ? result.protocol : undefined;
+    ["openai-chat", "openai-responses", "anthropic", "systemone"].includes(result.protocol) ? result.protocol : undefined;
   const metrics = {};
   for (const key of ["protocolMs", "headersMs", "firstEventMs", "firstTextMs", "streamMs", "eventCount", "responseBytes", "inputTokens", "outputTokens", "reasoningTokens"])
     if (Number.isFinite(result[key]) && result[key] >= 0) metrics[key] = result[key];
@@ -98,7 +99,8 @@ function normalizeResult(result) {
     ...(result.supplierSaveFailed === true ? { supplierSaveFailed: true } : {}),
     ...(nativeProtocol ? { protocol: nativeProtocol } : {}),
     message: result.ok
-      ? nativeProtocol ? "连接成功 · 完整流式响应" : "HTTP 200 · response.completed"
+      ? nativeProtocol === "systemone" ? "连接成功 · 收到结构化决策"
+        : nativeProtocol ? "连接成功 · 完整流式响应" : "HTTP 200 · response.completed"
       : failureMessage(result.message),
     ...(failure || {}),
   };

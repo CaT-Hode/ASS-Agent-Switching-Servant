@@ -28,7 +28,18 @@ function compatibleResponsesTools(provider, model) {
   return model?.codexToolMode === 'compatible' || nativeDeepSeek(provider);
 }
 function needsResponsesToolBridge(provider, body, model) {
-  return compatibleResponsesTools(provider, model) && (
+  const hasLongFlattenedName = value => {
+    if (!value || typeof value !== 'object') return false;
+    if (['function', 'custom'].includes(value.type) &&
+        typeof value.name === 'string' && value.name.length > 64) return true;
+    return value.type === 'namespace' && Array.isArray(value.tools) &&
+      value.tools.some(hasLongFlattenedName);
+  };
+  const longDeclaration = Array.isArray(body.tools) && body.tools.some(hasLongFlattenedName);
+  const longHistory = Array.isArray(body.input) && body.input.some(item =>
+    ['function_call', 'custom_tool_call'].includes(item?.type) &&
+    typeof item.name === 'string' && item.name.length > 64);
+  return longDeclaration || longHistory || compatibleResponsesTools(provider, model) && (
     (body.tools || []).some(t => ['namespace', 'custom'].includes(t.type) || t.namespace) ||
     Array.isArray(body.input) && body.input.some(i => i?.namespace || ['custom_tool_call', 'custom_tool_call_output'].includes(i?.type))
   );

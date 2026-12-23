@@ -12,12 +12,13 @@ import {
   RefreshCw,
   AlertTriangle,
 } from "./icons.jsx";
-import { DialogButton, Modal, ProviderEditor } from "./editors.jsx";
+import { DialogButton, Modal, ProviderEditor, protocols } from "./editors.jsx";
 import { AssButton } from "./ass-button.jsx";
-import { ModelEditor, ModelImageSwitch } from "./model-editor.jsx";
+import { ModelEditor, ModelImageSwitch, generationDefaults, protocolForId } from "./model-editor.jsx";
 import { GlassSearchField, GlassTextField } from "./glass-text-field.jsx";
 import { GlassSelect } from "./vendor/liquid-glass/glass-select";
 import { GlassFormSelect } from "./glass-form-select.jsx";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./vendor/liquid-glass/glass-button-group";
 import "./liquid-glass.css";
 import { ActionMenu } from "./menus.jsx";
@@ -38,11 +39,6 @@ import { orderProviders } from "./provider-order.mjs";
 import { useProviderDrag } from "./provider-drag.jsx";
 import { providerGlassKey, providerGlassPrefix, providerGlassProps, providerPopupProps, useProviderGlass } from "./provider-glass.jsx";
 const api = window.ass;
-const protocols = {
-  "openai-responses": "Responses",
-  "openai-chat": "Chat Completions",
-  anthropic: "Anthropic Messages",
-};
 const sourceOptions = [
   { value: "all", label: "全部来源" },
   { value: "api", label: "API 供应商" },
@@ -219,6 +215,7 @@ const InlineModel = memo(function InlineModel({
   const value = draft?.value || model,
     dirty = !!draft,
     disabled = saving || !!busy;
+  const decision = value.wireApi === "systemone";
   const control = key => providerGlassProps(providerGlassKey(model.model, key), active, retiring);
   const popup = key => ({ ...control(key), ...providerPopupProps(providerGlassKey(model.model, key), setPopup), fillFromCss: true });
   const select = key => {
@@ -228,7 +225,10 @@ const InlineModel = memo(function InlineModel({
   const update = (key, next) => {
     setError("");
     setMessage("");
-    change(p.id, model, key, next);
+    const patch = { [key]: next };
+    if (key === "model" && p.id !== "official" && !draft?.manualProtocol)
+      patch.wireApi = protocolForId(p, next, state.providerModels[p.id], model.wireApi);
+    change(p.id, model, patch, key === "wireApi");
   };
   async function save(e) {
     e.preventDefault();
@@ -328,7 +328,7 @@ const InlineModel = memo(function InlineModel({
             label={model.model + " 接口类型"}
             {...select("protocol")}
             title={
-                p.id === "official" ? "官方订阅接口固定为 Responses" : "未取得实测结果时的初始接口；注入时按模型检测结果自动选择"
+                p.id === "official" ? "官方订阅接口固定为 Responses" : decision ? "Decision · SystemOne 结构化决策" : "注入时按模型检测结果自动选择"
             }
             value={value.wireApi}
             onValueChange={value => update("wireApi", value)}
@@ -340,6 +340,13 @@ const InlineModel = memo(function InlineModel({
               .map(([value, label]) => ({ value, label }))}
           />
         </div>
+        {decision ? <label className="model-endpoint">
+          上游请求地址
+          <GlassTextField aria-label={model.model + " 上游请求地址"} {...control("endpoint")}
+            material="tinted" value={value.requestPath || ""}
+            placeholder={p.protocolPaths?.systemone || "/v1/systemone"}
+            onValueChange={next => update("requestPath", next)} disabled={disabled} />
+        </label> : <>
         <label>
           上下文长度
           <GlassTextField
@@ -367,23 +374,18 @@ const InlineModel = memo(function InlineModel({
             options={value.efforts.map(value => ({ value, label: value }))}
           />
         </div>
+        </>}
       </div>
       <footer>
         <div className="inline-model-meta">
-          <label className="check-field small">
-            <input
-              type="checkbox"
-              aria-label={model.model + " 启用"}
-              checked={value.enabled !== false}
-              onChange={(e) => update("enabled", e.target.checked)}
-              disabled={disabled}
-            />
-            启用
-          </label>
-          <ModelImageSwitch model={value} templateSupportsImages={templateSupportsImages(state)} disabled={disabled}
-            onChange={enabled => update("supportsImages", enabled)} />
-          <span>{value.efforts.join(" · ")}</span>
-          <ModelProtocolBadges provider={p} model={model} state={state} />
+          <GlassCheckbox className="model-enabled-check check-field small" label="启用"
+            checked={value.enabled !== false} onChange={next => update("enabled", next)} disabled={disabled} />
+          {!decision && <>
+            <ModelImageSwitch model={value} templateSupportsImages={templateSupportsImages(state)} disabled={disabled}
+              onChange={enabled => update("supportsImages", enabled)} />
+            <span>{value.efforts.join(" · ")}</span>
+          </>}
+          <ModelProtocolBadges provider={p} model={value} state={state} />
           <span
             className={
               diagnostic ? (diagnostic.ok ? "success" : "danger") : "muted"
@@ -391,7 +393,7 @@ const InlineModel = memo(function InlineModel({
           >
             {diagnostic
               ? `${diagnostic.ok ? "连接通过" : "连接失败"} · ${Math.round(diagnostic.ms)} ms`
-              : capabilityText(state, p, model)}
+              : decision ? "选择 · 评分 · 真假判断" : capabilityText(state, p, model)}
           </span>
           {diagnostic && <DiagnosticTime result={diagnostic} />}
         </div>
@@ -611,13 +613,14 @@ export function Providers({
     onOpenProvider(p.id);
     setModelSearch("");
   }
-  const editDraft = useCallback((providerId, m, key, value) => {
+  const editDraft = useCallback((providerId, m, patch, manualProtocol) => {
     const id = modelKey(providerId, m.model);
     setDrafts((old) => ({
       ...old,
       [id]: {
         original: old[id]?.original || m,
-        value: { ...(old[id]?.value || m), [key]: value },
+        manualProtocol: manualProtocol || old[id]?.manualProtocol,
+        value: { ...(m.wireApi === "systemone" ? generationDefaults : {}), ...(old[id]?.value || m), ...patch },
       },
     }));
   }, []);
@@ -883,6 +886,7 @@ export function Providers({
       {editor && (
         <ModelEditor
           {...editor}
+          directory={state.providerModels[editor.provider.id]}
           templateSupportsImages={templateSupportsImages(state)}
           className="provider-side-dialog"
           capabilities={

@@ -28,6 +28,7 @@ import {
 } from "./account-dialogs.jsx";
 import { ActionMenu } from "./menus.jsx";
 import { GlassFormSelect } from "./glass-form-select.jsx";
+import { GlassSwitch } from "./glass-switch.jsx";
 import { AccountProfile, AccountPlan } from "./account-profile.jsx";
 import { ConnectionStatus, ConnectionPill, ConnectionService, ClientActivity } from "./connections.jsx";
 import { ClientInjection } from "./client-injection.jsx";
@@ -553,31 +554,18 @@ export function Clients({
                       data-disabled={disabled ? "true" : undefined}
                     >
                       <span>{label}</span>
-                      <button
-                        className="connection-toggle"
-                        type="button"
-                        role="switch"
-                        aria-checked={enabled}
-                        aria-label="Antigravity ASS 接入"
-                        disabled={disabled}
-                        title={
-                          issue ||
-                          (enabled
-                            ? "关闭 Antigravity 实时监控 Hook 与同窗口 MCP 桥接（保留其他已有配置）"
-                            : "一键开启 Antigravity 实时监控 Hook 与同窗口 MCP 桥接（ass-router），保留个人账号与官方模型")
-                        }
-                        onClick={() =>
-                          act(
-                            "antigravity-connection-toggle",
-                            () => api.call("antigravity-connection-toggle", !enabled),
-                            !enabled
-                              ? "已开启 Antigravity 接入（实时监控 Hook + 同窗口 MCP 桥接）"
-                              : "已关闭 Antigravity 接入",
-                          )
-                        }
-                      >
-                        <span className="connection-pill-track" aria-hidden="true"><i /></span>
-                      </button>
+                      <GlassSwitch className="connection-toggle" label="Antigravity ASS 接入"
+                        checked={enabled} disabled={disabled}
+                        title={issue || (enabled
+                          ? "关闭 Antigravity 实时监控 Hook 与同窗口 MCP 桥接（保留其他已有配置）"
+                          : "一键开启 Antigravity 实时监控 Hook 与同窗口 MCP 桥接（ass-router），保留个人账号与官方模型")}
+                        onChange={() => act(
+                          "antigravity-connection-toggle",
+                          () => api.call("antigravity-connection-toggle", !enabled),
+                          !enabled
+                            ? "已开启 Antigravity 接入（实时监控 Hook + 同窗口 MCP 桥接）"
+                            : "已关闭 Antigravity 接入",
+                        )} />
                     </div>
                   );
                 })()}

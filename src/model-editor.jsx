@@ -4,9 +4,26 @@ import { Field, Modal, protocols } from "./editors.jsx";
 import { GlassButton } from "./vendor/liquid-glass/glass-button";
 import { GlassTextField } from "./glass-text-field.jsx";
 import { GlassSelect } from "./vendor/liquid-glass/glass-select";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
+import { GlassSwitch } from "./glass-switch.jsx";
+import { isDecisionModel } from "../core/decision.mjs";
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const initialProtocols = Object.entries(protocols).map(([value, label]) => ({ value, label }));
+export const generationDefaults = {
+  contextWindow: 272000,
+  contextSource: "输入模型名称后自动匹配",
+  efforts: efforts.slice(0, 5),
+  defaultEffort: "medium",
+  maxOutputTokens: 131072,
+};
+
+export function protocolForId(provider, id, directory, previous) {
+  const metadata = directory?.models.find(m => m.model === id.trim());
+  if (isDecisionModel(provider, id, metadata)) return "systemone";
+  if (previous && previous !== "systemone") return previous;
+  return provider.wireApi || "openai-responses";
+}
 const thinkingModes = [
   { value: "auto", label: "自动匹配（Claude 4.6+ 自适应 / 旧版 budget）" },
   { value: "adaptive", label: "Adaptive + Effort" },
@@ -32,13 +49,8 @@ const reasoningReplayModes = [
 export function ModelImageSwitch({ model, templateSupportsImages, disabled, onChange }) {
   const gpt = model.wireApi === "openai-responses" && model.model.split("/").at(-1).toLowerCase().startsWith("gpt");
   const checked = model.supportsImages ?? model.nativeSupportsImages ?? (gpt && templateSupportsImages);
-  return (
-    <label className="check-field small">
-      <input type="checkbox" role="switch" aria-label={[model.model, "图片输入"].filter(Boolean).join(" ")}
-        checked={!!checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
-      图片输入
-    </label>
-  );
+  return <GlassSwitch className="model-image-switch" size="sm" visibleLabel label="图片输入"
+    checked={!!checked} disabled={disabled} onChange={onChange} />;
 }
 
 function Stops({ selected }) {
@@ -93,6 +105,7 @@ export function ModelEditor({
   className,
   capabilities,
   templateSupportsImages,
+  directory,
 }) {
   const [section, setSection] = useState("configuration");
   const [draft, setDraft] = useState(() =>
@@ -102,11 +115,7 @@ export function ModelEditor({
           model: "",
           displayName: "",
           wireApi: provider.wireApi || "openai-responses",
-          contextWindow: 272000,
-          contextSource: "输入模型名称后自动匹配",
-          efforts: efforts.slice(0, 5),
-          defaultEffort: "medium",
-          maxOutputTokens: 131072,
+          ...generationDefaults,
           enabled: true,
         },
   );
@@ -119,17 +128,36 @@ export function ModelEditor({
       Array.isArray(model?.stripFields) ? model.stripFields.join(", ") : "",
     ),
     [allowUltra, setAllowUltra] = useState(
-      () => model?.efforts.includes("ultra") || false,
+      () => model?.efforts?.includes("ultra") || false,
     );
   const pending = useRef(0);
+  const previousProtocol = useRef(model?.wireApi === "systemone" ? provider.wireApi : draft.wireApi);
+  const manualProtocol = useRef(false);
   useEffect(() => () => { pending.current++; }, []);
   const dirty = !!model && JSON.stringify(draft) !== JSON.stringify(model);
   const gpt = draft.model.split("/").at(-1).toLowerCase().startsWith("gpt");
   const ceiling = gpt || allowUltra ? 5 : 4;
-  const indexes = draft.efforts.map((e) => efforts.indexOf(e)),
+  const decision = draft.wireApi === "systemone";
+  const indexes = (draft.efforts || generationDefaults.efforts).map((e) => efforts.indexOf(e)),
     low = Math.min(...indexes),
     high = Math.max(...indexes);
   const set = (key, value) => { pending.current++; setError(''); setDraft((d) => ({ ...d, [key]: value })); };
+  function selectProtocol(wireApi) {
+    if (!wireApi) return;
+    if (!decision) previousProtocol.current = draft.wireApi;
+    pending.current++;
+    manualProtocol.current = true;
+    setError("");
+    setDraft(d => ({ ...generationDefaults, ...d, wireApi }));
+  }
+  function changeId(id) {
+    pending.current++;
+    setError("");
+    const wireApi = manualProtocol.current ? draft.wireApi
+      : protocolForId(provider, id, directory, draft.wireApi);
+    setDraft(d => ({ ...generationDefaults, ...d, model: id, wireApi,
+      displayName: d.displayName === d.model ? "" : d.displayName }));
+  }
   function selected(list) {
     if (!list.length) return;
     pending.current++;
@@ -151,9 +179,11 @@ export function ModelEditor({
         setDraft((old) => ({
           ...old,
           ...d,
+          enabled: old.enabled,
+          wireApi: manualProtocol.current ? old.wireApi : d.wireApi,
           displayName: old.displayName || d.displayName,
         }));
-        setAllowUltra(d.efforts.includes("ultra"));
+        setAllowUltra(d.efforts?.includes("ultra") || false);
       }
     } catch (e) {
       if (request === pending.current) setError(e.message);
@@ -203,11 +233,11 @@ export function ModelEditor({
                 clearable
                 clearLabel="清除模型 ID"
                 value={draft.model}
-                onValueChange={(value) => set("model", value)}
+                onValueChange={changeId}
                 onBlur={() => {
-                  if (!model) reset();
+                  if (!model && !decision) reset();
                 }}
-                placeholder="例如 xiaomi/mimo-x-pro-preview"
+                placeholder={decision ? "例如 bocha/bocha-jev-v1" : "例如 xiaomi/mimo-x-pro-preview"}
               />
             </Field>
             <Field label="显示名称">
@@ -221,16 +251,20 @@ export function ModelEditor({
             </Field>
             <div className="field model-protocol-field">
               <GlassSelect
-                label="初始接口（注入时自动检测）"
+                label="请求协议"
                 options={initialProtocols}
                 className="w-full model-protocol-select"
                 tempo="quick"
                 value={draft.wireApi}
                 disabled={busy || provider.id === "official"}
-                onValueChange={(value) => { if (value) set("wireApi", value); }}
+                onValueChange={selectProtocol}
               />
             </div>
-            <Field label="最大输出 tokens（默认 128K）">
+            {decision ? <Field label="上游请求地址" hint="可填站内路径或完整 HTTPS 地址。留空继承供应商的决策接口。">
+              <GlassTextField value={draft.requestPath || ""} disabled={busy}
+                placeholder={provider.protocolPaths?.systemone || "/v1/systemone"}
+                onValueChange={value => set("requestPath", value)} />
+            </Field> : <Field label="最大输出 tokens（默认 128K）">
               <GlassTextField
                 type="number"
                 min="1024"
@@ -238,12 +272,21 @@ export function ModelEditor({
                 value={String(draft.maxOutputTokens)}
                 onValueChange={(value) => set("maxOutputTokens", Number(value))}
               />
-            </Field>
+            </Field>}
           </div>
-          <div className="form-section">
-            <ModelImageSwitch model={draft} templateSupportsImages={templateSupportsImages} disabled={busy}
-              onChange={enabled => set("supportsImages", enabled)} />
+          <div className="form-section model-switches">
+            {provider.id !== "official" && <GlassSwitch size="sm" visibleLabel label="决策模型"
+              checked={decision} disabled={busy}
+              onChange={enabled => selectProtocol(enabled ? "systemone" :
+                previousProtocol.current && previousProtocol.current !== "systemone" ? previousProtocol.current : "openai-chat")} />}
+            {!decision && <ModelImageSwitch model={draft} templateSupportsImages={templateSupportsImages} disabled={busy}
+              onChange={enabled => set("supportsImages", enabled)} />}
           </div>
+          {decision ? <div className="form-section">
+            <h3>本机调用路径</h3>
+            <code className="decision-route">POST /clients/ASS/harness/{provider.id}/v1/systemone</code>
+            <p className="hint">提交上下文 state 和问题 questions，从 answers 读取选择、评分或判断概率。</p>
+          </div> : <>
           <div className="form-section">
             <div className="section-heading">
               <h3>上下文窗口</h3>
@@ -333,49 +376,33 @@ export function ModelEditor({
             </div>
             <Stops selected={draft.efforts} />
             {!gpt && (
-              <label className="check-field ultra-opt">
-                <input
-                  type="checkbox"
-                  checked={allowUltra}
-                  onChange={(e) => {
-                    pending.current++;
-                    setAllowUltra(e.target.checked);
-                    if (!e.target.checked)
-                      selected(
-                        draft.efforts.filter((x) => x !== "ultra").length
-                          ? draft.efforts.filter((x) => x !== "ultra")
-                          : ["max"],
-                      );
-                  }}
-                />
-                允许非 GPT 模型使用 ultra（默认关闭，需上游支持）
-              </label>
+              <GlassCheckbox className="ultra-opt" label="允许非 GPT 模型使用 ultra（默认关闭，需上游支持）"
+                checked={allowUltra} onChange={checked => {
+                  pending.current++;
+                  setAllowUltra(checked);
+                  if (!checked)
+                    selected(
+                      draft.efforts.filter((x) => x !== "ultra").length
+                        ? draft.efforts.filter((x) => x !== "ultra")
+                        : ["max"],
+                    );
+                }} />
             )}
             <details className="effort-details">
               <summary>逐项选择（非连续范围）</summary>
               <div className="effort-options">
                 {efforts.map((e, i) => (
-                  <label
-                    key={e}
-                    className={draft.efforts.includes(e) ? "selected" : ""}
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={"启用 " + e}
-                      disabled={i > ceiling}
-                      checked={draft.efforts.includes(e)}
-                      onChange={() =>
-                        selected(
-                          draft.efforts.includes(e)
-                            ? draft.efforts.filter((x) => x !== e)
-                            : efforts.filter(
-                                (x) => draft.efforts.includes(x) || x === e,
-                              ),
-                        )
-                      }
-                    />
-                    {e}
-                  </label>
+                  <GlassCheckbox key={e} className={draft.efforts.includes(e) ? "selected" : ""}
+                    label={e} disabled={i > ceiling} checked={draft.efforts.includes(e)}
+                    onChange={() =>
+                      selected(
+                        draft.efforts.includes(e)
+                          ? draft.efforts.filter((x) => x !== e)
+                          : efforts.filter(
+                              (x) => draft.efforts.includes(x) || x === e,
+                            ),
+                      )
+                    } />
                 ))}
               </div>
             </details>
@@ -446,15 +473,10 @@ export function ModelEditor({
                   />
                 </div>
               </div>
-              <label className="check-field" style={{ marginTop: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={draft.parseThinkTags !== false}
-                  disabled={busy}
-                  onChange={(e) => set("parseThinkTags", e.target.checked)}
-                />
-                自动解析 Chat 正文中的 &lt;think&gt;…&lt;/think&gt; 标签为思考块
-              </label>
+              <GlassCheckbox className="check-field parse-think-tags-check"
+                label="自动解析 Chat 正文中的 <think>…</think> 标签为思考块"
+                checked={draft.parseThinkTags !== false} disabled={busy}
+                onChange={checked => set("parseThinkTags", checked)} />
               <div className="form-grid" style={{ marginTop: 8 }}>
                 <Field label="额外请求体（JSON，可选）" hint='例如 {"enable_thinking":true}'>
                   <GlassTextField
@@ -475,14 +497,9 @@ export function ModelEditor({
               </div>
             </details>
           )}
-          <label className="check-field">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
-            />
-            在模型菜单中启用
-          </label>
+          </>}
+          <GlassCheckbox className="check-field" label="启用模型"
+            checked={draft.enabled} onChange={checked => set("enabled", checked)} />
           {error && <p className="error-box">{error}</p>}
           <footer>
             <GlassButton className="ass-glass-button" material="clear" tint={0.12} disabled={busy}

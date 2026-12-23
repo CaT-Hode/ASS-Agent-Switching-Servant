@@ -4,7 +4,7 @@ const { convertRequest, translateStream, nativeResponsesEvents, portableRequest,
 const { SseMonitor } = require("./sse-monitor.cjs");
 const { RequestMetrics } = require('./request-metrics.cjs');
 const { readTaskJSON } = require('./task-outcome.cjs');
-const { forwardHarness, authorized } = require("./harness-route.cjs");
+const { forwardHarness, authorized, decisionPath } = require("./harness-route.cjs");
 const { forwardAntigravity } = require("./agy-route.cjs");
 const { providerSessionHeaders, protocolEndpoint, filterAnthropicBetaHeader } = require("./provider-transport.cjs");
 const crypto = require("node:crypto");
@@ -13,7 +13,7 @@ const { needsResponsesToolBridge, nativeDeepSeek } = require('./deepseek-compat.
 const { readJSON, readBytes } = require("./request-body.cjs");
 const { write } = require("./stream-write.cjs");
 const { ids: clientIds } = require("./client-registry.cjs");
-const { officialCodexHistory } = require("./response-history.cjs");
+const { officialCodexHistory, sendWithEncryptedHistoryFallback } = require("./response-history.cjs");
 const { officialApiService } = require('./client-policy.cjs');
 const { plaintextCollaborationEvent, plaintextCollaborationResponse } = require('./codex-collaboration.cjs');
 const { withOutputLimit } = require('./output-tokens.cjs');
@@ -87,6 +87,8 @@ function routeFor(body, state, suffix = "") {
     );
   if (!p.apiKey)
     throw Object.assign(new Error("供应商缺少 API Key"), { status: 401 });
+  if (m.wireApi === "systemone")
+    throw Object.assign(Error("请使用 /v1/systemone 调用决策模型"), { status: 400 });
   if (suffix && m.wireApi !== "openai-responses")
     throw Object.assign(
       new Error("该协议不支持服务端 compact，请使用完整历史或客户端压缩"),
@@ -110,6 +112,7 @@ function routeFor(body, state, suffix = "") {
 class Router {
   constructor({
     getState,
+    getDecisionProviders,
     fetchUpstream,
     log = () => {},
     allowClient = () => true,
@@ -121,6 +124,7 @@ class Router {
     onAgyMcp,
   }) {
     this.getState = getState;
+    this.getDecisionProviders = getDecisionProviders;
     this.fetch = fetchUpstream;
     this.log = log;
     this.allowClient = allowClient;
@@ -222,6 +226,7 @@ class Router {
     try { return String(this.getNativeCredential?.() || ""); } catch { return ""; }
   }
   authorizeLocal(client, state, credential) {
+    if (client === 'pi' && authorized(credential, state?.piLocalToken)) return true;
     if (!state?.accountless) return authorized(credential, this.clientToken);
     if (authorized(credential, state.localToken)) return true;
     return client === "codex" && authorized(credential, this.nativeCredential());
@@ -245,7 +250,7 @@ class Router {
     let upstreamId, upstreamFailure;
     let failureLayer = 'local';
     let forwardingError = false;
-    let compacting = false;
+    let compacting = false, compactOperation = false;
     let omittedTools = [];
     const requestId = crypto.randomUUID();
     const secrets = [req.headers.authorization?.replace(/^Bearer\s+/i, '')].filter(Boolean);
@@ -281,7 +286,7 @@ class Router {
         return;
       }
       if (req.url !== "/health") {
-        if (/^\/(?:clients\/codex|v1)(?:\/|$)/.test(req.url))
+        if (/^\/(?:clients\/codex|v1)(?:\/|$)/.test(req.url) && !decisionPath.test(req.url))
           throw Object.assign(Error("旧路由入口已移除，请重新同步 ASS 接入配置"), { status: 404 });
         const scoped = /^\/clients\/(ASS|claude|opencode|pi|dsh|agy|freehand)(\/.*)$/.exec(
           req.url,
@@ -311,6 +316,10 @@ class Router {
         // Count at admission, including uploads: a stop must not race a request body.
         this.requests.set(req, { client, res, controller });
         this.onActivity();
+      }
+      if (decisionPath.test(req.url)) {
+        await forwardHarness(this, req, res);
+        return;
       }
       if (client === "antigravity") {
         await forwardAntigravity(this, req, res);
@@ -470,6 +479,7 @@ class Router {
         if (typeof body.model !== "string" || !body.model.includes("::"))
           throw Object.assign(Error("无账号模式仅允许使用已注入的模型；请新建对话并选择 ASS 模型"), { status: 403 });
       }
+      compactOperation = !!match[1] || compactionRequested(body);
       route = routeFor(body, state, match[1] || "");
       const pending = this.requests.get(req);
       this.monitorRequest(req, { requestId, model: body.model, source: route.source, protocol: route.protocol,
@@ -519,12 +529,15 @@ class Router {
       // native function contract in a JSON string and restore it for Codex.
       const encodeArrayArguments = mifyGemini && route.model?.codexToolMode !== 'native';
       const standardTools = route.official ? portable.body : withoutInputItem(portable.body, 'additional_tools');
+      const responsesSearch = foreignCodex && route.protocol === 'openai-responses' && !compacting &&
+        route.model.codexToolMode !== 'native' && Array.isArray(tools) &&
+        tools.some(tool => tool.type === 'tool_search' && (tool.execution ?? 'client') === 'client');
       const nativeToolBridge = route.protocol === 'openai-responses' &&
-        (encodeArrayArguments || needsResponsesToolBridge(route.provider, standardTools, route.model));
-      const clientToolSearch = client === 'codex' && !route.official && route.protocol === 'openai-chat' &&
-        route.model.codexToolSearch === true && !compacting;
+        (responsesSearch || encodeArrayArguments || needsResponsesToolBridge(route.provider, standardTools, route.model));
+      const clientToolSearch = responsesSearch || (client === 'codex' && !route.official && route.protocol === 'openai-chat' &&
+        route.model.codexToolSearch === true && !compacting);
       const bridgeBody = route.protocol !== 'openai-responses'
-        ? withoutInputItem(clientToolSearch ? portable.body : standardTools, 'configuration_update') : standardTools;
+        ? withoutInputItem(clientToolSearch ? portable.body : standardTools, 'configuration_update') : responsesSearch ? portable.body : standardTools;
       const replayClientSearch = route.protocol !== 'openai-responses' && Array.isArray(bridgeBody.input) &&
         bridgeBody.input.some(item => ['tool_search_call', 'tool_search_output'].includes(item?.type));
       const bridge = route.protocol !== "openai-responses" || nativeToolBridge
@@ -551,7 +564,15 @@ class Router {
         if (!res.writableFinished) controller.abort();
       });
       failureLayer = 'network';
+      const responsesLite = route.official &&
+        headers['x-openai-internal-codex-responses-lite']?.toLowerCase() === 'true';
       const send = async requestBody => {
+        // Retries can rebuild the body while keeping the original Lite header.
+        // Lite requires both settings on every request, including compatibility
+        // and compaction retries.
+        if (responsesLite && (requestBody.reasoning?.context !== 'all_turns' || requestBody.parallel_tool_calls !== false)) {
+          requestBody = { ...requestBody, reasoning: { ...requestBody.reasoning, context: 'all_turns' }, parallel_tool_calls: false };
+        }
         const response = await this.fetch(
           route.url,
           {
@@ -572,7 +593,23 @@ class Router {
         bridgeResponsesTools: foreignCodex && route.protocol === 'openai-responses' && !nativeToolBridge &&
           route.model.codexToolMode !== 'native' ? body => toolBridge(withoutInputItem(body, 'additional_tools')) : undefined,
       });
-      let { response: upstreamResponse, sample: compatibilityError, bridge: retryBridge } = await sendCompatible(request);
+      let { response: upstreamResponse, sample: compatibilityError, bridge: retryBridge } =
+        await sendWithEncryptedHistoryFallback(request, sendCompatible, controller.signal);
+      // Native remote compaction may reject a mixed-provider history. Retry
+      // once on the same account with inert tool history and no callable tools.
+      if (route.official && !match[1] && compactionRequested(body) &&
+          [400, 422].includes(upstreamResponse.status) && this.compaction.crypto &&
+          !body.previous_response_id && body.input.at(-1)?.type === 'compaction_trigger' &&
+          body.input.filter(item => item?.type === 'compaction_trigger').length === 1) {
+        const summary = this.compaction.prepare(route.body, {});
+        delete summary.max_output_tokens;
+        delete summary.reasoning;
+        summary.stream = true;
+        void upstreamResponse.body?.cancel().catch(() => {});
+        compacting = true;
+        upstreamResponse = await send(summary);
+        compatibilityError = undefined;
+      }
       let upstreamError;
       // Reissue only an explicit tool-type rejection received before generation.
       // Keep the original diagnostic when the error has a different cause.
@@ -621,10 +658,10 @@ class Router {
               'x-ass-provider': 'official', 'x-ass-request-id': requestId,
             });
           };
-          // Preserve upstream errors with a body. Wait for the first 5xx byte
+          // Preserve upstream errors with a body. Wait for the first response byte
           // so an empty response can carry a diagnostic instead of "Unknown error".
           const upstreamType = contentType || 'application/octet-stream';
-          if (response.status < 500) beginForwarding(upstreamType);
+          if (response.status < 400) beginForwarding(upstreamType);
           const sample = await forwardErrorBody(response, chunk => {
             if (!res.headersSent) beginForwarding(upstreamType);
             return write(res, chunk);
@@ -648,7 +685,7 @@ class Router {
         const checkpoint = await this.compaction.collect(response, route.protocol, controller.signal, body.model);
         controller.signal.throwIfAborted();
         res.writeHead(response.status, { 'content-type': body.stream === false ? 'application/json' : 'text/event-stream',
-          'cache-control': 'no-store', 'x-ass-provider': route.provider.id, 'x-ass-request-id': requestId });
+          'cache-control': 'no-store', 'x-ass-provider': route.official ? 'official' : route.provider.id, 'x-ass-request-id': requestId });
         if (body.stream === false) await write(res, JSON.stringify(checkpoint));
         else for (const event of this.compaction.events(checkpoint))
           await write(res, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
@@ -803,7 +840,7 @@ class Router {
         client, protocol: route.protocol, providerId: route.official ? 'official' : route.provider.id,
         startedAt: new Date(began).toISOString(),
         ...metrics.snapshot(),
-        ...(compacting ? { operation: 'compaction' } : {}),
+        ...(compactOperation ? { operation: 'compaction' } : {}),
         ...(omittedTools.length ? { omittedTools } : {}),
       });
     } catch (error) {
@@ -824,9 +861,17 @@ class Router {
         if (!res.writableEnded && !res.destroyed) res.destroy();
       } else if (res.headersSent) {
         if (!res.destroyed && !res.writableEnded) {
-          res.write(
-            `event: error\ndata: ${JSON.stringify({ type: "error", error: { code: diagnostic?.failure.code || (error.name === 'TimeoutError' ? error.code : "stream_failed"), message: diagnostic?.message || (error.name === 'TimeoutError' ? message : "上游流中断，请重试") } })}\n\n`,
-          );
+          const streamFailure = {
+            code: diagnostic?.failure.code || (error.name === 'TimeoutError' ? error.code : 'stream_failed'),
+            message: diagnostic?.message || (error.name === 'TimeoutError' ? message : '上游流中断，请重试'),
+          };
+          if (client === 'codex' && observedFailure.failure?.kind === 'stream') {
+            streamFailure.message = '上游在 Responses 结束事件前断开，未确认本轮完成';
+            const failed = { type: 'response.failed', response: { status: 'failed', error: streamFailure } };
+            res.write(`event: response.failed\ndata: ${JSON.stringify(failed)}\n\n`);
+          } else {
+            res.write(`event: error\ndata: ${JSON.stringify({ type: 'error', error: streamFailure })}\n\n`);
+          }
           res.end();
         }
       } else {
@@ -856,7 +901,7 @@ class Router {
         startedAt: new Date(began).toISOString(),
         ...metrics.snapshot(),
         ...(diagnostic ? { diagnostic } : {}),
-        ...(compacting ? { operation: 'compaction' } : {}),
+        ...(compactOperation ? { operation: 'compaction' } : {}),
       });
     } finally {
       this.requests.delete(req);

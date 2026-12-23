@@ -1,3 +1,4 @@
+const { zstdDecompressSync } = require("node:zlib");
 const fs = require("node:fs");
 const path = require("node:path");
 const { MessageChannel, Worker } = require("node:worker_threads");
@@ -30,9 +31,10 @@ class UsageHistory {
     try {
       if (fs.statSync(this.file).size > 128 * 1024 * 1024) return;
       const envelope = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      const value = JSON.parse(
-        this.crypto.decryptString(Buffer.from(envelope.encrypted, "base64")),
-      );
+      const payload = this.crypto.decryptString(Buffer.from(envelope.encrypted, "base64"));
+      const value = JSON.parse(payload.startsWith("zstd:")
+        ? zstdDecompressSync(Buffer.from(payload.slice(5), "base64")).toString("utf8")
+        : payload);
       if (
         value.version === 2 &&
         value.snapshot?.timeZone ===
@@ -90,7 +92,7 @@ class UsageHistory {
   }
   refresh({ automatic = false } = {}) {
     if (this.job) return this.job.promise;
-    if (this.stopped || automatic && Date.now() - Date.parse(this.state.updatedAt) < 60000)
+    if (this.stopped || automatic && Date.now() - Date.parse(this.state.updatedAt) < 25000)
       return Promise.resolve();
     let resolve;
     const promise = new Promise(done => { resolve = done; });
@@ -134,6 +136,13 @@ class UsageHistory {
       }
     });
   }
+  start() {
+    if (this.interval || this.stopped) return;
+    const poll = () => this.refresh({ automatic: true });
+    this.interval = setInterval(poll, 30000);
+    this.interval.unref();
+    void this.refresh();
+  }
   stopWorker() {
     const worker = this.worker;
     this.worker = null;
@@ -141,6 +150,7 @@ class UsageHistory {
   }
   stop() {
     this.stopped = true;
+    clearInterval(this.interval);
     this.stopWorker();
     if (!this.job) return;
     const { resolve, timer } = this.job;

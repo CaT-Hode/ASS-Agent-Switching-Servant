@@ -2,7 +2,7 @@ const DEFAULT_OUTPUT_TOKENS = 131072;
 const OUTPUT_DEFAULTS_VERSION = 1;
 const limit = (context) => Math.min(DEFAULT_OUTPUT_TOKENS, Number(context) > 0 ? Number(context) : DEFAULT_OUTPUT_TOKENS);
 function upgradeModelOutput(model) {
-  if (!model || typeof model !== 'object') return model;
+  if (!model || typeof model !== 'object' || model.wireApi === 'systemone') return model;
   if (model.maxOutputTokens !== undefined && model.maxOutputTokens !== 16384) return model;
   return { ...model, maxOutputTokens: limit(model.contextWindow) };
 }

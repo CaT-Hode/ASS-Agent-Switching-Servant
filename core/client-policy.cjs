@@ -51,7 +51,7 @@ function injectionCatalog(harness, providers, settings = {}) {
   const excluded = new Set(settings.excluded || []);
   const excludedProviders = new Set(settings.excludedProviders || []);
   const toolSearchModels = new Set(settings.codexToolSearchModels);
-  return providers.flatMap((p) => p.models.map((m) => {
+  return providers.flatMap((p) => p.models.filter(m => m.wireApi !== "systemone").map((m) => {
     const ref = modelRef(p.id, m.model), issue = modelIssue(harness, p, m);
     return { ref, providerId: p.id, providerName: p.name, model: m.model,
       name: m.displayName, protocol: m.wireApi, protocolOverride: m.nativeMessages ? 'anthropic' : settings.modelProtocols?.[ref] || 'auto', issue,

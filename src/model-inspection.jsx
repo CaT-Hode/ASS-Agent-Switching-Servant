@@ -10,6 +10,7 @@ import {
 } from "./icons.jsx";
 import { AssButton } from "./ass-button.jsx";
 import { GlassSearchField } from "./glass-text-field.jsx";
+import { GlassCheckbox } from "./glass-checkbox.jsx";
 import "./model-inspection.css";
 import { exactTime } from "./relative-time.mjs";
 const api = window.ass;
@@ -94,7 +95,8 @@ export function ModelCheckButton({ provider, model, state, act, busy }) {
 export function ModelProtocolBadges({ provider, model, state }) {
   if (provider.id === "official" || model.diagnosticProviderId) return null;
   const key = modelKey(provider.id, model.model), report = connectionReport(state.protocolResults?.[key], state.diagnostics?.[key]), checking = state.protocolJobs?.[key];
-  const names = { "openai-responses": "Responses", anthropic: "Messages", "openai-chat": "Chat" };
+  const names = model.wireApi === "systemone" ? { systemone: "Decision" }
+    : { "openai-responses": "Responses", anthropic: "Messages", "openai-chat": "Chat" };
   return <span className="model-protocol-badges" aria-label={model.model + " 协议支持"}>
     {Object.entries(names).map(([protocol, name]) => {
       const result = report?.protocols?.[protocol];
@@ -144,6 +146,17 @@ export function ModelCapabilities({ provider, model, state, act, busy }) {
   const declared = directory?.models.find(
     (m) => m.model === model.model,
   )?.declared;
+  if (model.wireApi === "systemone") {
+    const diagnostic = state.diagnostics[key];
+    return <section className="capability-section">
+      <div className="section-heading">
+        <ModelProtocolBadges {...{ provider, model, state }} />
+        <ModelCheckButton {...{ provider, model, state, act, busy }} />
+      </div>
+      <p className="hint">{diagnostic && !diagnostic.stale ? diagnostic.message
+        : "发送一次真假判断请求，检查返回的概率是否在 0 到 1 之间。"}</p>
+    </section>;
+  }
   const capabilityReport = state.capabilities?.[key], protocolReport = connectionReport(state.protocolResults?.[key], state.diagnostics?.[key]);
   const report = capabilityReport ? { ...capabilityReport, ...(protocolReport ? { protocols: protocolReport.protocols } : {}) } : protocolReport,
     progress = state.capabilityJobs?.[key];
@@ -343,14 +356,8 @@ export function ProviderModelCatalog({ provider, state, act, busy }) {
           <div className="catalog-toolbar">
             <GlassSearchField className="catalog-search" aria-label="搜索供应商可用模型"
               placeholder="按名称或模型 ID 搜索" value={search} onValueChange={setSearch} />
-            <label className="catalog-filter">
-              <input
-                type="checkbox"
-                checked={onlyNew}
-                onChange={(e) => setOnlyNew(e.target.checked)}
-              />
-              仅看未添加
-            </label>
+            <GlassCheckbox className="catalog-filter" label="仅看未添加"
+              checked={onlyNew} onChange={setOnlyNew} />
             <span className="catalog-caption">{models.length} 个结果</span>
           </div>
           <div
@@ -363,12 +370,12 @@ export function ProviderModelCatalog({ provider, state, act, busy }) {
                 <div>
                   <strong>{m.displayName}</strong>
                   <small>{m.model}</small>
-                  <p>
+                  {m.wireApi === "systemone" ? <p>Decision · 结构化决策</p> : <p>
                     上下文{" "}
                     {m.declared.contextWindow?.toLocaleString() || "未知"} ·
                     工具 {declaration(m.declared.tools)} · 视觉{" "}
                     {declaration(m.declared.vision)}
-                  </p>
+                  </p>}
                 </div>
                 <button
                   className="button"

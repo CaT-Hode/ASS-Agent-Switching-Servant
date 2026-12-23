@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { atomic } = require("./config.cjs");
 const { hash, hashFile } = require("./injection-files.cjs");
-const { makeCatalog, codexModelId, compatibleCatalogModel, normalizeEffort } = require("./models.cjs");
+const { injectedMetadata, makeCatalog, codexModelId, compatibleCatalogModel, normalizeEffort } = require("./models.cjs");
 const { modelRef } = require("./client-policy.cjs");
 const { safePath } = require("./native-fields.cjs");
 const { randomUUID } = require("node:crypto");
@@ -11,7 +11,7 @@ const claudeNative = require("./claude-native.cjs");
 const { OUTPUT_DEFAULTS_VERSION, upgradeModelOutput } = require('./output-tokens.cjs');
 const { officialDefaultModels } = require('./codex-default-models.cjs');
 const { CodexRecovery } = require('./codex-recovery.cjs');
-const { codexApiMetadata, codexImageMetadata } = require('./deepseek-compat.cjs');
+const { codexImageMetadata } = require('./deepseek-compat.cjs');
 const codexLocalAuth = require('./codex-local-auth.cjs');
 const routeOnly = (plan) => { if (!plan) return null; const { nativeClaude, localAuth, attachment, predictionCompatibility, ...route } = plan; return route; };
 const IDS = ["codex", "claude"];
@@ -256,7 +256,7 @@ class ProxyConfig {
       ...plan.catalog.models.filter(m => m.slug.includes('::')).map(entry => {
         for (const provider of providers) {
           const model = provider.models.find(m => codexModelId(provider.id, m.model) === entry.slug);
-          if (model) return codexApiMetadata(compatibleCatalogModel(entry), provider, model);
+          if (model) return injectedMetadata(compatibleCatalogModel(entry), provider, model, native.length ? native : this.store.officialModels || []);
         }
         return compatibleCatalogModel(entry);
       }),

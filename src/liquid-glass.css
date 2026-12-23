@@ -59,3 +59,64 @@
 .model-glass-editor .model-protocol-field + .field input[type="number"] {
   min-height: 48px;
 }
+
+.model-glass-editor .model-image-switch {
+  align-self: center;
+}
+.model-glass-editor .model-enabled-check,
+.model-glass-editor .parse-think-tags-check,
+.model-glass-editor .ultra-opt {
+  align-items: center;
+}
+.model-glass-editor .parse-think-tags-check {
+  margin-top: 8px;
+}
+.model-glass-editor .effort-options {
+  align-items: center;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox {
+  display: inline-flex;
+  min-height: 34px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  gap: 5px;
+  font-size: 11px;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox.selected {
+  color: var(--accent);
+  background: light-dark(#f5f7f6, #363837);
+}
+.model-glass-editor .effort-options .ass-glass-checkbox > div {
+  gap: 5px;
+  align-items: center;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox label {
+  min-height: 18px;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox label span {
+  font-size: 11px;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox [role="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+.model-glass-editor .effort-options .ass-glass-checkbox [role="checkbox"]::after {
+  inset: 4px 5px 5px 6px;
+}
+.catalog-filter.ass-glass-checkbox {
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.catalog-filter.ass-glass-checkbox > div {
+  align-items: center;
+  gap: 7px;
+}
+.catalog-filter.ass-glass-checkbox label {
+  min-height: 18px;
+}
+.catalog-filter.ass-glass-checkbox label span {
+  font-size: 12px;
+  color: var(--muted);
+}

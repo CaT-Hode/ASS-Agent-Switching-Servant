@@ -42,7 +42,7 @@ function newerUsage(a, b) {
   return JSON.stringify(a) > JSON.stringify(b);
 }
 function indexUsage(records, row, fileUpdatedAt) {
-  const candidate = { ...row, fileUpdatedAt };
+  const candidate = row.fileUpdatedAt === fileUpdatedAt ? row : { ...row, fileUpdatedAt };
   if (newerUsage(candidate, records.get(row.key))) records.set(row.key, candidate);
 }
 function parser(client, fileKey) {
@@ -394,7 +394,8 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
   let codexRoots = [];
   try { codexRoots = rootsFor('codex', options); } catch { /* Per-client status below reports inaccessible roots. */ }
   const discovery = await locations.discover({ ...options, codexRoots }, previousLocations);
-  const offline = discovery.unavailable.size ? Object.entries(previousCache).filter(([, entry]) => discovery.unavailable.has(entry.distro)) : [];
+  const deferred = Object.entries(previousCache).filter(([, entry]) =>
+    discovery.unavailable.has(entry.distro) || (discovery.paged && entry.client === 'claude'));
   let bytes = 0;
   const codexIdentities = new Set(), codexSuperseded = new Set(retained.superseded);
   const putRecord = (row, fileUpdatedAt) => {
@@ -509,12 +510,12 @@ async function scan(options, previousCache = {}, previousLocations = {}, onRecor
         }
       }
     }
-    // Sleeping/offline WSL roots retain their last observed metadata. Reuse the
+    // Deferred project profiles and sleeping WSL roots retain their last observed metadata. Reuse the
     // same record keys so a Windows copy still cannot add a second charge.
-    for (const [key, entry] of offline)
+    for (const [key, entry] of deferred)
       if (entry.client === client && !(key in cache) &&
           [3, cacheVersion].some(version => entry.signature?.startsWith(`${version}:${timeZone}:`))) {
-        source.partial = true;
+        if (discovery.unavailable.has(entry.distro)) source.partial = true;
         cache[key] = entry;
         putEntry(entry, Number(entry.signature.split(':').at(3)) || 0);
       }

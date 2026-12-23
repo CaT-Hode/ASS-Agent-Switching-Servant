@@ -36,7 +36,10 @@ function toolBridge(body, { encodeArrayArguments = false, clientToolSearch = fal
   const key = (namespace, name) => JSON.stringify([namespace || "", name]);
   const aliasKey = (name, custom) => JSON.stringify([name, custom]);
   const wireNameFor = (namespace, name, custom) => namespace || custom
-    ? "ass_" + createHash("sha256").update(key(namespace, name)).digest("hex").slice(0, 32) : name;
+    ? "ass_" + createHash("sha256").update(key(namespace, name)).digest("hex").slice(0, 32)
+    : typeof name === 'string' && name.length > 64
+      ? "ass_" + createHash("sha256").update(key("function", name)).digest("hex").slice(0, 32)
+      : name;
   function add(tool, namespace, carried, expose = true) {
     if (tool.type === "namespace") {
       for (const nested of tool.tools || []) add(nested, namespace ? namespace + "." + tool.name : tool.name, carried, expose);

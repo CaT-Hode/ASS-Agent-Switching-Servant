@@ -58,7 +58,7 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
   const setIncluded = (models, included) => act("client-model-selection", () => api.call("client-injection", client.id, {
     modelSelection: { refs: models.map(m => m.ref), included },
   }));
-  const defaultModels = ['codex', 'claude', 'antigravity'].includes(client.id) ? injection.models.filter((m) => m.included && !m.issue) : [];
+  const defaultModels = ['codex', 'claude', 'antigravity', 'pi'].includes(client.id) ? injection.models.filter((m) => m.included && !m.issue) : [];
   const officialModels = connection?.accountless ? [] : injection.officialModels || [];
   const selectedDefault = [...officialModels, ...defaultModels].some(m => m.ref === injection.defaultModel) ? injection.defaultModel : '';
   const selectedReview = defaultModels.some(m => m.ref === injection.autoModeModel) ? injection.autoModeModel : '';
@@ -121,9 +121,9 @@ export function ClientInjection({ client, state, act, busy, onManage }) {
       disabled={!!busy || state.connections.busy}
       title="恢复 ASS 对话的官方供应商和模型绑定；需先关闭 Codex"
       onClick={() => onManage({ scope: client.id, enabled: false, restoreSessions: true, name: client.name })}>恢复官方续聊</DialogButton>}
-    {['codex', 'claude', 'antigravity'].includes(client.id) && (defaultModels.length > 0 || officialModels.length > 0) && <div className="client-default-model">
+    {['codex', 'claude', 'antigravity', 'pi'].includes(client.id) && (defaultModels.length > 0 || officialModels.length > 0) && <div className="client-default-model">
       <span>{client.id === 'claude' ? 'CLI 默认模型' : '默认模型'}</span>
-      <GlassFormSelect label={client.id === 'claude' ? 'Claude Code CLI 默认模型' : client.id === 'antigravity' ? 'Antigravity 默认模型' : 'Codex 默认模型'}
+      <GlassFormSelect label={client.id === 'claude' ? 'Claude Code CLI 默认模型' : client.id === 'antigravity' ? 'Antigravity 默认模型' : client.id === 'pi' ? 'Pi 默认模型' : 'Codex 默认模型'}
         value={selectedDefault} disabled={!!busy || state.connections.busy}
         options={[
           { value: '', label: '自动选择' },

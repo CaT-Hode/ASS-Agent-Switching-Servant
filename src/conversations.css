@@ -39,7 +39,10 @@
 .conversation-sync-origin { color: light-dark(#7a9683, #cad6ce); font-size: 10px; }
 .project-toggle-control { position: relative; }
 .project-toggle-control .conversation-resume-confirm { bottom: auto; top: calc(100% + 9px); z-index: 5; }
-.project-sync-switch { display: flex; align-items: center; gap: 8px; border: 0; padding: 6px 0; background: transparent; color: var(--muted); font-size: 12px; }
+.project-sync-switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--muted); font-size: 12px; }
+.project-sync-switch .ass-glass-switch { display: inline-flex; }
+.project-sync-switch .ass-glass-switch [role="switch"] { cursor: pointer; }
+.project-sync-switch .project-sync-label { line-height: 1.2; white-space: nowrap; }
 .project-switch-track { width: 34px; height: 21px; padding: 3px; border-radius: 99px; background: light-dark(#d1d1d1, #505050); transition: background-color 180ms; }
 .project-switch-track i { display: block; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0002; transition: transform 180ms; }
 .project-sync-switch[aria-checked="true"] .project-switch-track { background-color: #93aa9b; }
